@@ -1,0 +1,25 @@
+{
+  "name": "netconnect-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.7.0 <25" },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/main.js",
+    "user:add": "node dist/add-user.js",
+    "setup:tls": "node --experimental-strip-types src/setup-tls.ts",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.1.0",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "socket.io-client": "^4.8.1",
+    "typescript": "^5.9.0"
+  }
+}

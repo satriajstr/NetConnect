@@ -1,0 +1,75 @@
+workflows:
+  ios-lan-usb:
+    name: NetConnect iOS LAN (Sideloadly)
+    instance_type: mac_mini_m2
+    max_build_duration: 35
+    environment:
+      flutter: 3.50.0
+      xcode: latest
+      groups:
+        - netconnect_lan
+    scripts:
+      - name: Check Flutter project
+        script: |
+          cd "$CM_BUILD_DIR/mobile"
+          flutter pub get --enforce-lockfile
+          flutter analyze
+          flutter test
+      - name: Build and package iPhone IPA
+        script: |
+          set -eu
+          : "${NETCONNECT_CA_DER_BASE64:?Add the LAN CA to the netconnect_lan group}"
+          cd "$CM_BUILD_DIR/mobile"
+          flutter build ios --release --no-codesign --no-pub \
+            --build-number="$PROJECT_BUILD_NUMBER" \
+            --dart-define="NETCONNECT_CA_DER_BASE64=$NETCONNECT_CA_DER_BASE64" \
+            --dart-define="NETCONNECT_SERVER=${NETCONNECT_SERVER:-}"
+          output="$CM_BUILD_DIR/mobile/build/ios/sideload"
+          mkdir -p "$output"
+          stage="$(mktemp -d)"
+          trap 'rm -rf -- "$stage"' EXIT
+          mkdir "$stage/Payload"
+          ditto "build/ios/iphoneos/Runner.app" "$stage/Payload/Runner.app"
+          (cd "$stage" && zip -qry -y "$output/NetConnect-LAN.ipa" Payload)
+          unzip -tq "$output/NetConnect-LAN.ipa"
+    artifacts:
+      - mobile/build/ios/sideload/NetConnect-LAN.ipa
+
+  ios-testflight:
+    name: NetConnect iOS (TestFlight internal)
+    instance_type: mac_mini_m2
+    max_build_duration: 35
+    integrations:
+      app_store_connect: NetConnect App Store Connect
+    environment:
+      flutter: 3.50.0
+      xcode: latest
+      groups:
+        - netconnect_lan
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: id.satriajstr.netconnect
+    scripts:
+      - name: Check Flutter project
+        script: |
+          cd "$CM_BUILD_DIR/mobile"
+          flutter pub get --enforce-lockfile
+          flutter analyze
+          flutter test
+      - name: Sign and build for internal TestFlight
+        script: |
+          set -eu
+          : "${NETCONNECT_CA_DER_BASE64:?Add the LAN CA to the netconnect_lan group}"
+          cd "$CM_BUILD_DIR/mobile"
+          xcode-project use-profiles \
+            --custom-export-options='{"testFlightInternalTestingOnly": true}'
+          flutter build ipa --release --no-pub \
+            --export-options-plist="$HOME/export_options.plist" \
+            --build-number="$PROJECT_BUILD_NUMBER" \
+            --dart-define="NETCONNECT_CA_DER_BASE64=$NETCONNECT_CA_DER_BASE64" \
+            --dart-define="NETCONNECT_SERVER=${NETCONNECT_SERVER:-}"
+    artifacts:
+      - mobile/build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
