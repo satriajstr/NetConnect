@@ -211,25 +211,22 @@ class _ServerError implements Exception {
 }
 
 class _SessionNetwork {
-  final HttpClient _client = _createClient();
+  HttpClient? _httpClient;
+  HttpClient get _client => _httpClient ??= _createClient();
   static const _timeout = Duration(seconds: 6);
   static const _caBase64 = String.fromEnvironment('NETCONNECT_CA_DER_BASE64');
 
   static HttpClient _createClient() {
     final context = SecurityContext(withTrustedRoots: true);
     if (_caBase64.isNotEmpty) {
-      final der = base64Decode(_caBase64);
-      if (Platform.isIOS) {
-        context.setTrustedCertificatesBytes(der);
-      } else {
-        final lines = RegExp('.{1,64}')
-            .allMatches(_caBase64)
-            .map((match) => match.group(0))
-            .join('\n');
-        final pem =
-            '-----BEGIN CERTIFICATE-----\n$lines\n-----END CERTIFICATE-----\n';
-        context.setTrustedCertificatesBytes(ascii.encode(pem));
-      }
+      // Dart 3.14's native loader expects PEM or PKCS#12 on iOS as well.
+      final lines = RegExp('.{1,64}')
+          .allMatches(_caBase64)
+          .map((match) => match.group(0))
+          .join('\n');
+      final pem =
+          '-----BEGIN CERTIFICATE-----\n$lines\n-----END CERTIFICATE-----\n';
+      context.setTrustedCertificatesBytes(ascii.encode(pem));
     }
     return HttpClient(context: context)..connectionTimeout = _timeout;
   }
@@ -297,5 +294,5 @@ class _SessionNetwork {
     );
   }
 
-  void close() => _client.close(force: true);
+  void close() => _httpClient?.close(force: true);
 }
