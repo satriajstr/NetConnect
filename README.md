@@ -32,10 +32,10 @@ $ca = (Get-Content -LiteralPath 'server/data/tls/ca-base64.txt' -Raw).Trim()
 $lanAddress = '192.168.1.21'
 Set-Location mobile
 flutter pub get --enforce-lockfile
-flutter build apk --debug "--dart-define=NETCONNECT_CA_DER_BASE64=$ca" "--dart-define=NETCONNECT_SERVER=https://${lanAddress}:3443"
+flutter build apk --release "--dart-define=NETCONNECT_CA_DER_BASE64=$ca" "--dart-define=NETCONNECT_SERVER=https://${lanAddress}:3443"
 ```
 
-APK tersedia di `mobile/build/app/outputs/flutter-apk/app-debug.apk`.
+APK tersedia di `mobile/build/app/outputs/flutter-apk/app-release.apk`. Build pengujian lokal memakai debug keystore Android.
 
 ## iPhone lewat USB
 
