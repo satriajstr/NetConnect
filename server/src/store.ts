@@ -18,6 +18,19 @@ export interface Session {
   expiresAt: number;
 }
 
+export interface ChatMessage {
+  id: number;
+  senderId: string;
+  recipientId: string;
+  clientId: string;
+  text: string;
+  createdAt: number;
+}
+
+const messageColumns = `id, sender_id AS senderId, recipient_id AS recipientId,
+  client_id AS clientId, text, created_at AS createdAt`;
+const pageSize = 50;
+
 const sessionLifetime = 7 * 24 * 60 * 60 * 1000;
 const dummySalt = randomBytes(16);
 const dummyHash = Buffer.alloc(32);
@@ -66,6 +79,17 @@ export class Store {
         expires_at INTEGER NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+      CREATE TABLE IF NOT EXISTS messages (
+        id INTEGER PRIMARY KEY,
+        sender_id TEXT NOT NULL REFERENCES users(id),
+        recipient_id TEXT NOT NULL REFERENCES users(id),
+        client_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        CHECK (sender_id <> recipient_id),
+        UNIQUE (sender_id, client_id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS messages_pair ON messages(sender_id, recipient_id, id);
     `);
   }
 
@@ -115,6 +139,45 @@ export class Store {
 
   revoke(digest: string): void {
     this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(digest);
+  }
+
+  listPeers(userId: string): User[] {
+    return this.db.prepare(
+      'SELECT id, username FROM users WHERE id <> ? ORDER BY username',
+    ).all(userId) as unknown as User[];
+  }
+
+  hasUser(userId: string): boolean {
+    return this.db.prepare('SELECT 1 FROM users WHERE id = ?').get(userId) !== undefined;
+  }
+
+  listMessages(userId: string, peerId: string, cursor?: { id: number; direction: 'before' | 'after' }) {
+    const ascending = cursor?.direction === 'after';
+    const bound = cursor?.id ?? Number.MAX_SAFE_INTEGER;
+    const rows = this.db.prepare(`
+      SELECT ${messageColumns} FROM messages
+      WHERE ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
+        AND id ${ascending ? '>' : '<'} ?
+      ORDER BY id ${ascending ? 'ASC' : 'DESC'} LIMIT ?
+    `).all(userId, peerId, peerId, userId, bound, pageSize + 1) as unknown as ChatMessage[];
+    const messages = rows.slice(0, pageSize);
+    return { messages: ascending ? messages : messages.reverse(), hasMore: rows.length > pageSize };
+  }
+
+  saveMessage(senderId: string, recipientId: string, clientId: string, text: string) {
+    const inserted = this.db.prepare(`
+      INSERT INTO messages (sender_id, recipient_id, client_id, text, created_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (sender_id, client_id) DO NOTHING
+      RETURNING ${messageColumns}
+    `).get(senderId, recipientId, clientId, text, Date.now()) as ChatMessage | undefined;
+    if (inserted) return { message: inserted, created: true };
+
+    const existing = this.db.prepare(`
+      SELECT ${messageColumns} FROM messages WHERE sender_id = ? AND client_id = ?
+    `).get(senderId, clientId) as ChatMessage | undefined;
+    if (!existing || existing.recipientId !== recipientId || existing.text !== text) return null;
+    return { message: existing, created: false };
   }
 
   close(): void {

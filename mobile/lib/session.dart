@@ -7,6 +7,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:web_socket/io_web_socket.dart';
 
+import 'chat_models.dart';
+
 Uri? parseServer(String value) {
   final uri = Uri.tryParse(value.trim());
   if (uri == null ||
@@ -53,6 +55,7 @@ class AccountSession {
 class SessionController extends ChangeNotifier {
   final _storage = const FlutterSecureStorage();
   final _network = _SessionNetwork();
+  final _chatChanges = StreamController<String>.broadcast();
   static const _storageKey = 'netconnect.session.v1';
   io.Socket? _socket;
 
@@ -63,6 +66,75 @@ class SessionController extends ChangeNotifier {
   bool busy = false;
   bool restoring = true;
   LanLink link = LanLink.disconnected;
+  Stream<String> get chatChanges => _chatChanges.stream;
+
+  Future<List<ChatPeer>> listPeers() async {
+    final data = await _requestChat('GET', '/peers');
+    return (data['peers'] as List<dynamic>)
+        .map((peer) => ChatPeer.fromJson(peer as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<MessagePage> listMessages(
+    ChatPeer peer, {
+    int? after,
+    int? before,
+  }) async {
+    final data = await _requestChat(
+      'GET',
+      '/with/${Uri.encodeComponent(peer.id)}/messages',
+      query: {
+        if (after != null) 'after': after.toString(),
+        if (before != null) 'before': before.toString(),
+      },
+    );
+    return MessagePage.fromJson(data);
+  }
+
+  Future<ChatMessage> sendMessage(
+    ChatPeer peer,
+    String clientId,
+    String text,
+  ) async {
+    final data = await _requestChat(
+      'POST',
+      '/with/${Uri.encodeComponent(peer.id)}/messages',
+      body: {'clientId': clientId, 'text': text},
+    );
+    return ChatMessage.fromJson(data['message'] as Map<String, dynamic>);
+  }
+
+  Future<Map<String, dynamic>> _requestChat(
+    String method,
+    String path, {
+    Map<String, String>? body,
+    Map<String, String>? query,
+  }) async {
+    final account = _account;
+    if (account == null || busy) {
+      throw const SessionApiException('Silakan masuk kembali.');
+    }
+    try {
+      return await _network.request(
+        account.server,
+        method,
+        path: '/api/v1/chat$path',
+        query: query,
+        token: account.token,
+        body: body,
+      );
+    } on SessionApiException catch (error) {
+      if (error.status == HttpStatus.unauthorized &&
+          identical(_account, account)) {
+        await _expire();
+      }
+      rethrow;
+    } on Exception {
+      throw const SessionApiException(
+        'Gagal menghubungi chat. Periksa koneksi dan versi server.',
+      );
+    }
+  }
 
   Future<void> restore() async {
     try {
@@ -101,10 +173,10 @@ class SessionController extends ChangeNotifier {
         await _storage.write(key: _storageKey, value: account.encode());
       } on Exception {
         await _network.tryRevoke(account);
-        throw const _ServerError('Sesi gagal disimpan di perangkat.');
+        throw const SessionApiException('Sesi gagal disimpan di perangkat.');
       }
       _connect(account);
-    } on _ServerError catch (error) {
+    } on SessionApiException catch (error) {
       message = error.message;
     } on TlsException {
       message =
@@ -149,6 +221,11 @@ class SessionController extends ChangeNotifier {
     _socket = socket;
     socket.onConnect((_) => _updateLink(socket, LanLink.connected));
     socket.onDisconnect((_) => _updateLink(socket, LanLink.disconnected));
+    socket.on('chat:changed', (event) {
+      if (_socket != socket || event is! Map) return;
+      final peerId = event['peerId'];
+      if (peerId is String) _chatChanges.add(peerId);
+    });
     socket.onConnectError((error) {
       if (_socket != socket) return;
       final data = error is Map ? error['data'] : null;
@@ -201,13 +278,15 @@ class SessionController extends ChangeNotifier {
   void dispose() {
     _clearAccount();
     _network.close();
+    unawaited(_chatChanges.close());
     super.dispose();
   }
 }
 
-class _ServerError implements Exception {
-  const _ServerError(this.message);
+class SessionApiException implements Exception {
+  const SessionApiException(this.message, {this.status});
   final String message;
+  final int? status;
 }
 
 class _SessionNetwork {
@@ -234,10 +313,15 @@ class _SessionNetwork {
   Future<Map<String, dynamic>> request(
     Uri server,
     String method, {
+    String path = '/api/v1/session',
+    Map<String, String>? query,
     String? token,
     Map<String, String>? body,
   }) async {
-    final uri = server.replace(path: '/api/v1/session');
+    final uri = server.replace(
+      path: path,
+      queryParameters: query == null || query.isEmpty ? null : query,
+    );
     final request = await _client.openUrl(method, uri).timeout(_timeout);
     request.followRedirects = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
@@ -255,9 +339,11 @@ class _SessionNetwork {
         .timeout(_timeout);
     if (response.statusCode == HttpStatus.noContent) return {};
     final data = jsonDecode(text) as Map<String, dynamic>;
-    if (response.statusCode != HttpStatus.ok) {
-      throw _ServerError(
+    if (response.statusCode != HttpStatus.ok &&
+        response.statusCode != HttpStatus.created) {
+      throw SessionApiException(
         data['message'] as String? ?? 'Server gagal memproses permintaan.',
+        status: response.statusCode,
       );
     }
     return data;

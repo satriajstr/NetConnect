@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'chat_models.dart';
+import 'chat_page.dart';
 import 'session.dart';
 
 void main() {
@@ -203,13 +205,79 @@ class _SignInPageState extends State<SignInPage> {
   }
 }
 
-class ConnectionPage extends StatelessWidget {
+class ConnectionPage extends StatefulWidget {
   const ConnectionPage({required this.session, super.key});
 
   final SessionController session;
 
   @override
+  State<ConnectionPage> createState() => _ConnectionPageState();
+}
+
+class _ConnectionPageState extends State<ConnectionPage> {
+  List<ChatPeer> _peers = [];
+  ChatPeer? _selected;
+  bool _loading = false;
+  bool _loaded = false;
+  String? _peersError;
+  late LanLink _previousLink;
+
+  SessionController get session => widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    _previousLink = session.link;
+    session.addListener(_linkChanged);
+    if (session.link == LanLink.connected) unawaited(_loadPeers());
+  }
+
+  void _linkChanged() {
+    final connected =
+        _previousLink != LanLink.connected && session.link == LanLink.connected;
+    _previousLink = session.link;
+    if (connected) unawaited(_loadPeers());
+  }
+
+  Future<void> _loadPeers() async {
+    if (_loading || session.link != LanLink.connected) return;
+    setState(() {
+      _loading = true;
+      _peersError = null;
+    });
+    try {
+      final peers = await session.listPeers();
+      if (!mounted) return;
+      setState(() {
+        _peers = peers;
+        _loaded = true;
+      });
+    } on SessionApiException catch (error) {
+      if (mounted) setState(() => _peersError = error.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _closeChat() => setState(() => _selected = null);
+
+  @override
+  void dispose() {
+    session.removeListener(_linkChanged);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (_selected case final peer?) {
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _closeChat();
+        },
+        child: ChatPage(session: session, peer: peer, onBack: _closeChat),
+      );
+    }
     final theme = Theme.of(context);
     final account = session.account!;
     final (icon, label) = switch (session.link) {
@@ -221,6 +289,13 @@ class ConnectionPage extends StatelessWidget {
       appBar: AppBar(
         title: const Text('NetConnect'),
         actions: [
+          IconButton(
+            tooltip: 'Muat ulang akun',
+            onPressed: session.link == LanLink.connected && !_loading
+                ? _loadPeers
+                : null,
+            icon: const Icon(Icons.refresh),
+          ),
           IconButton(
             tooltip: 'Keluar',
             onPressed: session.busy ? null : session.signOut,
@@ -253,6 +328,22 @@ class ConnectionPage extends StatelessWidget {
                   ),
                 if (session.message case final message?)
                   _StatusMessage(message: message),
+                const SizedBox(height: 20),
+                Text('Chat', style: theme.textTheme.titleLarge),
+                if (_loading) const LinearProgressIndicator(),
+                if (_peersError case final message?)
+                  _StatusMessage(message: message),
+                if (_loaded && !_loading && _peers.isEmpty)
+                  const ListTile(
+                    title: Text('Belum ada akun lain di server ini.'),
+                  ),
+                for (final peer in _peers)
+                  ListTile(
+                    leading: const Icon(Icons.person_outline),
+                    title: Text(peer.username),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => setState(() => _selected = peer),
+                  ),
               ],
             ),
           ),

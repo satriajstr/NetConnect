@@ -1,6 +1,6 @@
 # NetConnect
 
-NetConnect adalah aplikasi komunikasi LAN untuk Android dan iPhone. Fondasi saat ini menyediakan akun lokal, login, penyimpanan sesi, koneksi HTTPS/WSS, serta build yang dapat dipasang di kedua platform. Rilis LAN pertama menargetkan chat, panggilan suara dan video 1-to-1 lintas platform, serta panel kualitas panggilan.
+NetConnect adalah aplikasi komunikasi LAN untuk Android dan iPhone. Versi saat ini menyediakan akun lokal, login, penyimpanan sesi, dan chat teks 1-to-1. Rilis LAN pertama juga menargetkan panggilan suara dan video lintas platform beserta panel kualitas panggilan.
 
 ## Backend LAN di Windows
 
@@ -43,7 +43,7 @@ APK tersedia di `mobile/build/app/outputs/flutter-apk/app-release.apk`. Build pe
 2. Buat grup variabel `netconnect_lan`. Tambahkan `NETCONNECT_CA_DER_BASE64` dengan isi `server/data/tls/ca-base64.txt`, yaitu sertifikat CA publik. Opsional, isi `NETCONNECT_SERVER` dengan URL backend. Simpan kunci privat CA dan server di komputer backend.
 3. Jalankan workflow **NetConnect iOS LAN (Sideloadly)** secara manual pada mesin Mac mini M2. Ambil artefak `NetConnect-LAN.ipa`.
 4. Sambungkan iPhone ke PC lewat USB. Ikuti [petunjuk Sideloadly untuk Windows](https://sideloadly.io/faq), lalu gunakan Apple Account untuk menandatangani dan memasang IPA milikmu. Selesaikan pairing, verifikasi pengembang, dan Developer Mode sesuai petunjuk pada iPhone. Profil akun gratis berlaku tujuh hari.
-5. Buka NetConnect di iPhone dan izinkan akses **Local Network**. Login dari Android dan iPhone menggunakan dua akun yang berbeda. Keduanya harus menampilkan status **Terhubung**.
+5. Buka NetConnect di iPhone dan izinkan akses **Local Network**. Login dari Android dan iPhone menggunakan dua akun yang berbeda. Keduanya harus menampilkan status **Terhubung**. Pilih akun lawan di daftar **Chat** dan kirim pesan dari kedua perangkat.
 
 Build, signing, dan verifikasi pertama memakai internet. Setelah aplikasi terpasang dan bisa dibuka, uji login dan koneksi dengan data seluler mati serta akses internet router terputus. Pertahankan Wi-Fi dan backend LAN aktif.
 
@@ -55,6 +55,6 @@ TestFlight memungkinkan iPhone menerima build dari jaringan lain. Akses backend 
 
 ## Verifikasi
 
-- `server/` — `npm ci` dan `npm test` menguji autentikasi dua client HTTPS/WSS, penolakan socket anonim, serta logout yang hanya mencabut sesi terkait.
+- `server/` — `npm ci` dan `npm test` menguji autentikasi HTTPS/WSS, chat dua arah, deduplikasi, isolasi percakapan, pemulihan pesan setelah reconnect, dan pencabutan sesi saat logout.
 - `mobile/` — `flutter pub get --enforce-lockfile`, `flutter analyze`, dan `flutter test` memeriksa kode dan validasi URL HTTPS.
 - Uji fondasi pada satu Android dan satu iPhone fisik mencakup instalasi, login, koneksi WSS, putus-sambung Wi-Fi, dan logout. Setelah itu, pengujian rilis mencakup inisiasi panggilan dari kedua OS serta media dua arah.
