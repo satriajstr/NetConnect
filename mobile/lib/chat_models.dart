@@ -1,11 +1,62 @@
-class ChatPeer {
-  const ChatPeer({required this.id, required this.username});
+class UserProfile {
+  const UserProfile({
+    required this.id,
+    required this.username,
+    this.displayName,
+    this.avatarId,
+  });
 
   final String id;
   final String username;
+  final String? displayName;
+  final String? avatarId;
 
-  factory ChatPeer.fromJson(Map<String, dynamic> json) =>
-      ChatPeer(id: json['id'] as String, username: json['username'] as String);
+  String get name => displayName ?? username;
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) => UserProfile(
+    id: json['id'] as String,
+    username: json['username'] as String,
+    displayName: json['displayName'] as String?,
+    avatarId: json['avatarId'] as String?,
+  );
+}
+
+class ChatPeer extends UserProfile {
+  const ChatPeer({
+    required super.id,
+    required super.username,
+    super.displayName,
+    super.avatarId,
+    this.lastMessage,
+  });
+
+  final ChatPreview? lastMessage;
+
+  factory ChatPeer.fromJson(Map<String, dynamic> json) {
+    final profile = UserProfile.fromJson(json);
+    final preview = json['lastMessage'];
+    return ChatPeer(
+      id: profile.id,
+      username: profile.username,
+      displayName: profile.displayName,
+      avatarId: profile.avatarId,
+      lastMessage: preview is Map<String, dynamic>
+          ? ChatPreview.fromJson(preview)
+          : null,
+    );
+  }
+}
+
+class ChatPreview {
+  const ChatPreview(this.text, this.createdAt);
+
+  final String text;
+  final DateTime createdAt;
+
+  factory ChatPreview.fromJson(Map<String, dynamic> json) => ChatPreview(
+    json['text'] as String,
+    DateTime.fromMillisecondsSinceEpoch(json['createdAt'] as int),
+  );
 }
 
 class ChatMessage {

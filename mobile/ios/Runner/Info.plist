@@ -28,6 +28,12 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>NetConnect memakai jaringan lokal untuk terhubung ke server dan perangkat lain.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>NetConnect memakai kamera untuk mengirim video saat panggilan video.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>NetConnect memakai foto yang kamu pilih untuk foto profil.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>NetConnect memakai mikrofon untuk mengirim suara saat panggilan.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -27,6 +27,10 @@ Uri? parseServer(String value) {
 
 enum LanLink { connecting, connected, disconnected }
 
+bool get supportsCalls =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;
+
 class AccountSession {
   const AccountSession(this.server, this.token, this.username);
 
@@ -56,6 +60,9 @@ class SessionController extends ChangeNotifier {
   final _storage = const FlutterSecureStorage();
   final _network = _SessionNetwork();
   final _chatChanges = StreamController<String>.broadcast();
+  final _profileChanges = StreamController<String>.broadcast();
+  final _avatars = <String, ({String avatarId, Future<Uint8List?> image})>{};
+  final _callEvents = StreamController<Map<String, dynamic>>.broadcast();
   static const _storageKey = 'netconnect.session.v1';
   io.Socket? _socket;
 
@@ -67,12 +74,90 @@ class SessionController extends ChangeNotifier {
   bool restoring = true;
   LanLink link = LanLink.disconnected;
   Stream<String> get chatChanges => _chatChanges.stream;
+  Stream<String> get profileChanges => _profileChanges.stream;
+  Stream<Map<String, dynamic>> get callEvents => _callEvents.stream;
+
+  Future<void> sendCall(
+    String type,
+    String id, [
+    Map<String, Object?> data = const {},
+  ]) async {
+    final socket = _socket;
+    if (socket == null || !socket.connected || busy) {
+      throw const SessionApiException('Koneksi ke server terputus.');
+    }
+    final dynamic reply;
+    try {
+      reply = await socket.timeout(5000).emitWithAckAsync('call:command', {
+        ...data,
+        'type': type,
+        'id': id,
+      });
+    } on Object {
+      throw const SessionApiException('Server tidak merespons panggilan.');
+    }
+    if (reply is Map && reply['ok'] == true) return;
+    throw SessionApiException(switch (reply is Map ? reply['code'] : null) {
+      'BUSY' => 'Akun sedang dalam panggilan.',
+      'UNAVAILABLE' =>
+        'Akun belum bisa dihubungi. Buka NetConnect di perangkat tujuan.',
+      'RATE_LIMITED' =>
+        'Terlalu banyak percobaan panggilan. Coba lagi sebentar.',
+      'STALE' => 'Panggilan sudah berakhir.',
+      _ => 'Server tidak dapat memproses panggilan.',
+    });
+  }
 
   Future<List<ChatPeer>> listPeers() async {
     final data = await _requestChat('GET', '/peers');
     return (data['peers'] as List<dynamic>)
         .map((peer) => ChatPeer.fromJson(peer as Map<String, dynamic>))
         .toList();
+  }
+
+  Future<UserProfile> loadProfile() async {
+    final data = await _requestAuthenticated('GET', '/api/v1/profile');
+    return UserProfile.fromJson(data['profile'] as Map<String, dynamic>);
+  }
+
+  Future<UserProfile> updateProfile(
+    String name, {
+    required bool replaceAvatar,
+    Uint8List? avatar,
+  }) async {
+    final data = await _requestAuthenticated(
+      'PATCH',
+      '/api/v1/profile',
+      body: {
+        'displayName': name.isEmpty ? null : name,
+        if (replaceAvatar)
+          'avatar': avatar == null ? null : base64Encode(avatar),
+      },
+    );
+    return UserProfile.fromJson(data['profile'] as Map<String, dynamic>);
+  }
+
+  Future<Uint8List?> avatarFor(UserProfile profile) {
+    final avatarId = profile.avatarId;
+    if (avatarId == null) return SynchronousFuture(null);
+    final cached = _avatars[profile.id];
+    if (cached?.avatarId == avatarId) return cached!.image;
+    final image = _loadAvatar(profile.id, avatarId);
+    _avatars[profile.id] = (avatarId: avatarId, image: image);
+    return image;
+  }
+
+  Future<Uint8List?> _loadAvatar(String userId, String avatarId) async {
+    try {
+      final data = await _requestAuthenticated(
+        'GET',
+        '/api/v1/profile/avatars/${Uri.encodeComponent(userId)}/${Uri.encodeComponent(avatarId)}',
+      );
+      return base64Decode(data['avatar'] as String);
+    } on Exception {
+      if (_avatars[userId]?.avatarId == avatarId) _avatars.remove(userId);
+      return null;
+    }
   }
 
   Future<MessagePage> listMessages(
@@ -109,6 +194,18 @@ class SessionController extends ChangeNotifier {
     String path, {
     Map<String, String>? body,
     Map<String, String>? query,
+  }) => _requestAuthenticated(
+    method,
+    '/api/v1/chat$path',
+    body: body,
+    query: query,
+  );
+
+  Future<Map<String, dynamic>> _requestAuthenticated(
+    String method,
+    String path, {
+    Map<String, Object?>? body,
+    Map<String, String>? query,
   }) async {
     final account = _account;
     if (account == null || busy) {
@@ -118,7 +215,7 @@ class SessionController extends ChangeNotifier {
       return await _network.request(
         account.server,
         method,
-        path: '/api/v1/chat$path',
+        path: path,
         query: query,
         token: account.token,
         body: body,
@@ -131,7 +228,7 @@ class SessionController extends ChangeNotifier {
       rethrow;
     } on Exception {
       throw const SessionApiException(
-        'Gagal menghubungi chat. Periksa koneksi dan versi server.',
+        'Gagal menghubungi NetConnect. Periksa koneksi dan versi server.',
       );
     }
   }
@@ -152,7 +249,28 @@ class SessionController extends ChangeNotifier {
     }
   }
 
-  Future<void> signIn(String address, String username, String password) async {
+  Future<void> signIn(String address, String login, String password) =>
+      _authenticate(address, '/api/v1/session', {
+        'username': login,
+        'password': password,
+      });
+
+  Future<void> register(
+    String address,
+    String username,
+    String contact,
+    String password,
+  ) => _authenticate(address, '/api/v1/register', {
+    'username': username,
+    'contact': contact,
+    'password': password,
+  });
+
+  Future<void> _authenticate(
+    String address,
+    String path,
+    Map<String, String> body,
+  ) async {
     final server = parseServer(address);
     if (server == null || busy) return;
     lastServer = server.origin;
@@ -161,7 +279,8 @@ class SessionController extends ChangeNotifier {
       final data = await _network.request(
         server,
         'POST',
-        body: {'username': username, 'password': password},
+        path: path,
+        body: body,
       );
       final user = data['user'] as Map<String, dynamic>;
       final account = AccountSession(
@@ -226,6 +345,15 @@ class SessionController extends ChangeNotifier {
       final peerId = event['peerId'];
       if (peerId is String) _chatChanges.add(peerId);
     });
+    socket.on('profile:changed', (event) {
+      if (_socket != socket || event is! Map) return;
+      final userId = event['userId'];
+      if (userId is String) _profileChanges.add(userId);
+    });
+    socket.on('call:event', (event) {
+      if (_socket != socket || event is! Map<String, dynamic>) return;
+      _callEvents.add(event);
+    });
     socket.onConnectError((error) {
       if (_socket != socket) return;
       final data = error is Map ? error['data'] : null;
@@ -259,6 +387,7 @@ class SessionController extends ChangeNotifier {
     _socket = null;
     socket?.dispose();
     _account = null;
+    _avatars.clear();
     link = LanLink.disconnected;
   }
 
@@ -279,6 +408,8 @@ class SessionController extends ChangeNotifier {
     _clearAccount();
     _network.close();
     unawaited(_chatChanges.close());
+    unawaited(_profileChanges.close());
+    unawaited(_callEvents.close());
     super.dispose();
   }
 }
@@ -316,7 +447,7 @@ class _SessionNetwork {
     String path = '/api/v1/session',
     Map<String, String>? query,
     String? token,
-    Map<String, String>? body,
+    Map<String, Object?>? body,
   }) async {
     final uri = server.replace(
       path: path,
@@ -363,7 +494,7 @@ class _SessionNetwork {
       account.server.origin,
       io.OptionBuilder()
           .setTransports(['websocket'])
-          .setAuth({'token': account.token})
+          .setAuth({'token': account.token, 'calls': supportsCalls})
           .enableForceNew()
           .disableAutoConnect()
           .setTimeout(_timeout.inMilliseconds)

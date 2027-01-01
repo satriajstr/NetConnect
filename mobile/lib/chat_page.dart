@@ -4,18 +4,22 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'call_controller.dart';
 import 'chat_models.dart';
+import 'profile_avatar.dart';
 import 'session.dart';
 
 class ChatPage extends StatefulWidget {
   const ChatPage({
     super.key,
     required this.session,
+    required this.calls,
     required this.peer,
     required this.onBack,
   });
 
   final SessionController session;
+  final CallController calls;
   final ChatPeer peer;
   final VoidCallback onBack;
 
@@ -181,7 +185,40 @@ class _ChatPageState extends State<ChatPage> {
     return Scaffold(
       appBar: AppBar(
         leading: BackButton(onPressed: widget.onBack),
-        title: Text(widget.peer.username),
+        titleSpacing: 4,
+        title: Row(
+          children: [
+            ProfileAvatar(radius: 16, profile: widget.peer, session: _session),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(widget.peer.name, overflow: TextOverflow.ellipsis),
+            ),
+          ],
+        ),
+        actions: [
+          ListenableBuilder(
+            listenable: widget.calls,
+            builder: (context, _) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton.filledTonal(
+                  tooltip: 'Panggilan suara',
+                  icon: const Icon(Icons.call_outlined),
+                  onPressed: widget.calls.canCall
+                      ? () => widget.calls.start(widget.peer, CallMode.voice)
+                      : null,
+                ),
+                IconButton.filledTonal(
+                  tooltip: 'Panggilan video',
+                  icon: const Icon(Icons.videocam_outlined),
+                  onPressed: widget.calls.canCall
+                      ? () => widget.calls.start(widget.peer, CallMode.video)
+                      : null,
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
       body: SafeArea(
         child: Column(
@@ -255,10 +292,22 @@ class _ChatPageState extends State<ChatPage> {
                                 520,
                               ),
                             ),
-                            child: Card(
-                              color: mine
-                                  ? colors.primaryContainer
-                                  : colors.surfaceContainerHigh,
+                            child: Container(
+                              margin: const EdgeInsets.symmetric(vertical: 4),
+                              decoration: BoxDecoration(
+                                color: mine
+                                    ? colors.primaryContainer
+                                    : Colors.white,
+                                border: mine
+                                    ? null
+                                    : Border.all(color: colors.outlineVariant),
+                                borderRadius: BorderRadius.only(
+                                  topLeft: const Radius.circular(18),
+                                  topRight: const Radius.circular(18),
+                                  bottomLeft: Radius.circular(mine ? 18 : 5),
+                                  bottomRight: Radius.circular(mine ? 5 : 18),
+                                ),
+                              ),
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 8,
@@ -268,11 +317,15 @@ class _ChatPageState extends State<ChatPage> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(message.text),
+                                    const SizedBox(height: 2),
                                     Text(
                                       locale.formatTimeOfDay(time),
                                       style: Theme.of(context)
                                           .textTheme
-                                          .labelSmall,
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: colors.onSurfaceVariant,
+                                          ),
                                     ),
                                   ],
                                 ),

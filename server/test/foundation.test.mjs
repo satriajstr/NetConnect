@@ -12,7 +12,7 @@ import { io } from 'socket.io-client';
 import { createNetConnect } from '../dist/server.js';
 import { Store } from '../dist/store.js';
 
-test('LAN chat delivers, deduplicates and restores messages for authenticated participants', { timeout: 20_000 }, async (t) => {
+async function startServer(t) {
   const root = mkdtempSync(join(tmpdir(), 'netconnect-integration-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   execFileSync(process.execPath, [
@@ -52,12 +52,17 @@ test('LAN chat delivers, deduplicates and restores messages for authenticated pa
     });
   }
 
-  function client(token) {
-    const socket = io(origin, { auth: { token }, ca, transports: ['websocket'], autoConnect: false, reconnection: false });
+  function client(token, calls = false) {
+    const socket = io(origin, { auth: { token, calls }, ca, transports: ['websocket'], autoConnect: false, reconnection: false });
     t.after(() => socket.close());
     return socket;
   }
 
+  return { store, call, client };
+}
+
+test('LAN chat delivers, deduplicates and restores messages for authenticated participants', { timeout: 20_000 }, async (t) => {
+  const { store, call, client } = await startServer(t);
   const route = '/api/v1/session';
   const password = 'test-password-for-fixture-only';
   await store.addUser('android-lan', password);
@@ -93,6 +98,7 @@ test('LAN chat delivers, deduplicates and restores messages for authenticated pa
   assert.equal((await call('GET', peers)).status, 401);
   const found = await call('GET', peers, androidSession);
   assert.deepEqual(found.data.peers.map(({ username }) => username), ['iphone-lan', 'other-lan']);
+  assert.ok(found.data.peers.every((peer) => peer.lastMessage === null));
   assert.equal((await call('GET', secondHistory, androidSession)).status, 404);
   assert.equal((await call('GET', `${firstHistory}?after=0&before=1`, androidSession)).status, 400);
 
@@ -101,18 +107,26 @@ test('LAN chat delivers, deduplicates and restores messages for authenticated pa
   const sent = await send(firstHistory, androidSession, 'Halo dari Android', clientId);
   assert.equal(sent.status, 201);
   assert.deepEqual((await notified)[0], { peerId: android.data.user.id });
+  const firstPreview = (await call('GET', peers, androidSession)).data.peers[0].lastMessage;
+  assert.deepEqual(firstPreview, { text: sent.data.message.text, createdAt: sent.data.message.createdAt });
   const duplicate = await send(firstHistory, androidSession, 'Halo dari Android', clientId);
   assert.equal(duplicate.status, 200);
   assert.equal(duplicate.data.message.id, sent.data.message.id);
   assert.equal((await send(firstHistory, androidSession, 'Isi berbeda', clientId)).status, 409);
 
   const reply = once(first, 'chat:changed');
-  assert.equal((await send(secondHistory, iphoneSession, 'Halo dari iPhone')).status, 201);
+  const replied = await send(secondHistory, iphoneSession, 'Halo dari iPhone');
+  assert.equal(replied.status, 201);
   assert.deepEqual((await reply)[0], { peerId: iphone.data.user.id });
+  for (const [viewer, peerId] of [[androidSession, iphone.data.user.id], [iphoneSession, android.data.user.id]]) {
+    const latest = (await call('GET', peers, viewer)).data.peers.find(({ id }) => id === peerId).lastMessage;
+    assert.deepEqual(latest, { text: replied.data.message.text, createdAt: replied.data.message.createdAt });
+  }
 
   const other = await call('POST', route, { data: { username: 'other-lan', password } });
   const unrelated = await call('GET', secondHistory, { token: other.data.token });
   assert.deepEqual(unrelated.data, { messages: [], hasMore: false });
+  assert.ok((await call('GET', peers, { token: other.data.token })).data.peers.every((peer) => peer.lastMessage === null));
 
   second.disconnect();
   for (let index = 0; index < 52; index++) {
@@ -135,6 +149,9 @@ test('LAN chat delivers, deduplicates and restores messages for authenticated pa
   assert.equal(tail.data.hasMore, false);
   assert.equal(tail.data.messages.length, 3);
   assert.equal(tail.data.messages.at(-1).text, 'Pesan offline 51');
+  const long = 'A'.repeat(150);
+  assert.equal((await send(firstHistory, androidSession, long)).status, 201);
+  assert.equal((await call('GET', peers, androidSession)).data.peers[0].lastMessage.text, `${long.slice(0, 120)}…`);
 
   const disconnect = once(first, 'disconnect');
   assert.equal((await call('DELETE', route, { token: android.data.token })).status, 204);
@@ -142,4 +159,120 @@ test('LAN chat delivers, deduplicates and restores messages for authenticated pa
   assert.equal((await call('GET', route, { token: android.data.token })).status, 401);
   assert.equal((await call('GET', route, { token: iphone.data.token })).data.user.username, 'iphone-lan');
   assert.equal(second.connected, true);
+});
+
+test('call signaling routes only between the selected devices and releases a disconnected call', { timeout: 20_000 }, async (t) => {
+  const { store, client } = await startServer(t);
+  const password = 'test-password-for-fixture-only';
+  const sockets = [];
+  for (const name of ['android-lan', 'iphone-lan', 'other-lan']) {
+    await store.addUser(name, password);
+    const { user, token } = await store.signIn(name, password);
+    const socket = client(token, true);
+    sockets.push({ socket, user, token });
+  }
+  const [android, iphone, other] = sockets;
+  const legacy = client(iphone.token);
+  async function connect(socket) {
+    const connected = once(socket, 'connect');
+    socket.connect();
+    await connected;
+  }
+  const command = (side, id, type, data) => side.socket.timeout(1500).emitWithAck('call:command', { ...data, id, type });
+  const receive = async (side) => (await once(side.socket, 'call:event'))[0];
+  const ok = { ok: true };
+  const id = randomBytes(16).toString('base64url');
+  const invite = (side, target, callId, mode) => command(side, callId, 'invite', { peerId: target.user.id, mode });
+  await Promise.all([connect(android.socket), connect(other.socket), connect(legacy)]);
+  assert.deepEqual(await invite(android, iphone, id, 'video'), { ok: false, code: 'UNAVAILABLE' });
+  await connect(iphone.socket);
+
+  const incoming = receive(iphone);
+  assert.deepEqual(await invite(android, iphone, id, 'video'), ok);
+  assert.deepEqual(await incoming, { id, type: 'incoming', mode: 'video', peer: { ...android.user, displayName: null, avatarId: null } });
+  assert.deepEqual(await invite(other, iphone, id, 'voice'), { ok: false, code: 'BUSY' });
+  assert.deepEqual(await command(other, id, 'end'), { ok: false, code: 'STALE' });
+  assert.deepEqual(await command(android, id, 'offer', { sdp: 'v=0\r\n' }), { ok: false, code: 'INVALID_STATE' });
+
+  const accepted = receive(android);
+  assert.deepEqual(await command(iphone, id, 'accept'), ok);
+  assert.deepEqual(await accepted, { id, type: 'accepted' });
+  const sdp = 'v=0\r\n';
+  const offer = receive(iphone);
+  assert.deepEqual(await command(android, id, 'offer', { sdp }), ok);
+  assert.deepEqual(await offer, { id, type: 'offer', sdp });
+  const ice = {
+    candidate: 'candidate:1 1 udp 2122260223 192.168.1.12 41000 typ host',
+    sdpMid: '0', sdpMLineIndex: 0,
+  };
+  const firstIce = receive(iphone);
+  assert.deepEqual(await command(android, id, 'ice', ice), ok);
+  assert.deepEqual(await firstIce, { id, type: 'ice', ...ice });
+  const answer = receive(android);
+  assert.deepEqual(await command(iphone, id, 'answer', { sdp }), ok);
+  assert.deepEqual(await answer, { id, type: 'answer', sdp });
+  const secondIce = receive(android);
+  assert.deepEqual(await command(iphone, id, 'ice', ice), ok);
+  assert.deepEqual(await secondIce, { id, type: 'ice', ...ice });
+
+  const ended = receive(android);
+  iphone.socket.disconnect();
+  assert.deepEqual(await ended, { id, type: 'ended', reason: 'disconnected' });
+  await connect(iphone.socket);
+  const reverseId = randomBytes(16).toString('base64url');
+  const reverseInvite = receive(android);
+  assert.deepEqual(await invite(iphone, android, reverseId, 'voice'), ok);
+  assert.deepEqual(await reverseInvite, { id: reverseId, type: 'incoming', mode: 'voice', peer: { ...iphone.user, displayName: null, avatarId: null } });
+  const declined = receive(iphone);
+  assert.deepEqual(await command(android, reverseId, 'end'), ok);
+  assert.deepEqual(await declined, { id: reverseId, type: 'ended', reason: 'declined' });
+});
+
+test('LAN registration accepts one private contact and profiles can be edited only by their owner', { timeout: 20_000 }, async (t) => {
+  const { call, client } = await startServer(t);
+  const password = 'test-password-for-fixture-only';
+  const register = (username, contact) => call('POST', '/api/v1/register', { data: { username, contact, password } });
+  const signIn = (login) => call('POST', '/api/v1/session', { data: { login, password } });
+  const email = await register('android-lan', 'Android@Example.test');
+  const phone = await register('iphone-lan', '0812 3456 7890');
+  assert.equal(email.status, 201);
+  assert.equal(phone.status, 201);
+  assert.equal((await register('taken', 'android@example.test')).status, 409);
+  assert.equal((await register('phone-taken', '+6281234567890')).status, 409);
+  assert.equal((await register('invalid', ['a@example.test', '+6281234567890'])).status, 400);
+  assert.equal((await signIn('ANDROID@example.test')).data.user.id, email.data.user.id);
+  assert.equal((await signIn('+62 812 3456 7890')).data.user.id, phone.data.user.id);
+  assert.equal((await signIn('iphone-lan')).data.user.id, phone.data.user.id);
+
+  const first = { token: email.data.token };
+  const second = { token: phone.data.token };
+  const profilePath = '/api/v1/profile';
+  assert.equal((await call('GET', profilePath)).status, 401);
+  assert.equal((await call('PATCH', profilePath, { data: { displayName: 'Android' } })).status, 401);
+  assert.equal((await call('PATCH', profilePath, { ...first, data: { displayName: 'Android', avatar: 'invalid' } })).status, 400);
+
+  const observer = client(phone.data.token);
+  const connected = once(observer, 'connect');
+  observer.connect();
+  await connected;
+  const changed = once(observer, 'profile:changed');
+  const avatar = 'iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAA7SURBVHhe7cExAQAAAMKg9U9tCF+gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACA1wCQYAABgLzqWAAAAABJRU5ErkJggg==';
+  const updated = await call('PATCH', profilePath, { ...first, data: { displayName: 'Android LAN', avatar } });
+  assert.equal(updated.status, 200);
+  const profile = updated.data.profile;
+  assert.equal(profile.displayName, 'Android LAN');
+  assert.deepEqual((await changed)[0], { userId: email.data.user.id });
+  assert.deepEqual((await call('GET', profilePath, first)).data.profile, profile);
+  assert.deepEqual((await call('GET', '/api/v1/chat/peers', second)).data.peers, [{ ...profile, lastMessage: null }]);
+
+  const avatarPath = `${profilePath}/avatars/${profile.id}/${profile.avatarId}`;
+  assert.equal((await call('GET', avatarPath)).status, 401);
+  assert.equal((await call('GET', avatarPath, second)).data.avatar, avatar);
+  const renamed = await call('PATCH', profilePath, { ...first, data: { displayName: 'Android Baru' } });
+  assert.equal(renamed.data.profile.avatarId, profile.avatarId);
+  await call('PATCH', profilePath, { ...second, data: { id: profile.id, displayName: 'iPhone LAN' } });
+  assert.equal((await call('GET', profilePath, first)).data.profile.displayName, 'Android Baru');
+  const cleared = await call('PATCH', profilePath, { ...first, data: { displayName: null, avatar: null } });
+  assert.equal(cleared.data.profile.avatarId, null);
+  assert.equal((await call('GET', avatarPath, second)).status, 404);
 });
