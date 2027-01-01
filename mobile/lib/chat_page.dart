@@ -35,6 +35,7 @@ class _ChatPageState extends State<ChatPage> {
   late final AppLifecycleListener _lifecycle;
   late LanLink _previousLink;
   int? _after;
+  int _readThrough = 0;
   bool _hasOlder = false;
   bool _syncing = false;
   bool _syncRequested = false;
@@ -90,6 +91,17 @@ class _ChatPageState extends State<ChatPage> {
         });
       }
       if (mounted && _connected) {
+        final unread = _messages.values
+            .where((message) => message.senderId == widget.peer.id)
+            .fold(_readThrough, (highest, message) => max(highest, message.id));
+        if (unread > _readThrough &&
+            widget.calls.current == null &&
+            widget.calls.blocked?.call() != true &&
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed) {
+          await _session.markRead(widget.peer, unread);
+          _readThrough = unread;
+        }
         final scheduled = await _session.listScheduled(widget.peer);
         if (mounted) setState(() => _scheduled = scheduled);
       }
@@ -131,7 +143,9 @@ class _ChatPageState extends State<ChatPage> {
     final text = _draft.text.trim();
     if (text.isEmpty) return;
     if (text.length > 2000) {
-      setState(() => _sendError = 'Pesan maksimal 2.000 karakter.');
+      setState(
+        () => _sendError = 'Messages can contain up to 2,000 characters.',
+      );
       return;
     }
     final random = Random.secure();
@@ -231,14 +245,14 @@ class _ChatPageState extends State<ChatPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton.filledTonal(
-                  tooltip: 'Panggilan suara',
+                  tooltip: 'Voice call',
                   icon: const Icon(Icons.call_outlined),
                   onPressed: widget.calls.canCall
                       ? () => widget.calls.start(widget.peer, CallMode.voice)
                       : null,
                 ),
                 IconButton.filledTonal(
-                  tooltip: 'Panggilan video',
+                  tooltip: 'Video call',
                   icon: const Icon(Icons.videocam_outlined),
                   onPressed: widget.calls.canCall
                       ? () => widget.calls.start(widget.peer, CallMode.video)
@@ -256,15 +270,15 @@ class _ChatPageState extends State<ChatPage> {
               MaterialBanner(
                 content: Text(
                   _session.link == LanLink.connecting
-                      ? 'Menghubungkan…'
-                      : 'Koneksi LAN terputus.',
+                      ? 'Connecting…'
+                      : 'The LAN connection was lost.',
                 ),
                 actions: [
                   TextButton(
                     onPressed: _session.link == LanLink.disconnected
                         ? _session.reconnect
                         : null,
-                    child: const Text('Sambungkan kembali'),
+                    child: const Text('Reconnect'),
                   ),
                 ],
               ),
@@ -273,7 +287,7 @@ class _ChatPageState extends State<ChatPage> {
                 title: Text(error),
                 trailing: TextButton(
                   onPressed: _connected ? _sync : null,
-                  child: const Text('Muat ulang'),
+                  child: const Text('Refresh'),
                 ),
               ),
             Expanded(
@@ -283,8 +297,8 @@ class _ChatPageState extends State<ChatPage> {
                           ? const CircularProgressIndicator()
                           : Text(
                               _after == null
-                                  ? 'Riwayat belum dimuat'
-                                  : 'Belum ada pesan',
+                                  ? 'Messages have not loaded'
+                                  : 'No messages yet',
                             ),
                     )
                   : ListView.builder(
@@ -300,8 +314,8 @@ class _ChatPageState extends State<ChatPage> {
                                   : null,
                               child: Text(
                                 _loadingOlder
-                                    ? 'Memuat…'
-                                    : 'Muat pesan sebelumnya',
+                                    ? 'Loading…'
+                                    : 'Load older messages',
                               ),
                             ),
                           );
@@ -326,7 +340,7 @@ class _ChatPageState extends State<ChatPage> {
                               decoration: BoxDecoration(
                                 color: mine
                                     ? colors.primaryContainer
-                                    : Colors.white,
+                                    : Theme.of(context).cardColor,
                                 border: mine
                                     ? null
                                     : Border.all(color: colors.outlineVariant),
@@ -385,12 +399,12 @@ class _ChatPageState extends State<ChatPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      subtitle: const Text('Menunggu jam kerja'),
+                      subtitle: const Text('Waiting for working hours'),
                       trailing: TextButton(
                         onPressed: _connected
                             ? () => _cancelScheduled(message)
                             : null,
-                        child: const Text('Batalkan'),
+                        child: const Text('Cancel'),
                       ),
                     );
                   },
@@ -401,7 +415,7 @@ class _ChatPageState extends State<ChatPage> {
                 onPressed: _connected && !_sending
                     ? () => _send(schedule: true)
                     : null,
-                child: const Text('Kirim saat jam kerja berikutnya'),
+                child: const Text('Send when working hours resume'),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
@@ -414,12 +428,12 @@ class _ChatPageState extends State<ChatPage> {
                       minLines: 1,
                       maxLines: 4,
                       readOnly: _pending != null,
-                      decoration: const InputDecoration(labelText: 'Pesan'),
+                      decoration: const InputDecoration(labelText: 'Message'),
                     ),
                   ),
                   const SizedBox(width: 8),
                   IconButton.filled(
-                    tooltip: _pending != null ? 'Coba kirim lagi' : 'Kirim',
+                    tooltip: _pending != null ? 'Retry sending' : 'Send',
                     onPressed: _connected && !_sending ? _send : null,
                     icon: _sending
                         ? const SizedBox.square(

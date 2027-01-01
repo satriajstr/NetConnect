@@ -7,7 +7,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'chat_models.dart';
-import 'netconnect_theme.dart';
 import 'profile_avatar.dart';
 import 'recovery_dialog.dart';
 import 'session.dart';
@@ -16,14 +15,12 @@ class ProfilePage extends StatefulWidget {
   const ProfilePage({
     required this.profile,
     required this.session,
-    required this.onBack,
     required this.onSave,
     super.key,
   });
 
   final UserProfile profile;
   final SessionController session;
-  final VoidCallback onBack;
   final ValueChanged<UserProfile> onSave;
 
   @override
@@ -76,7 +73,7 @@ class _ProfilePageState extends State<ProfilePage> {
       });
     } on Object {
       if (mounted) {
-        setState(() => _error = 'Foto tidak bisa dibuka. Pilih foto lain.');
+        setState(() => _error = 'Choose a different image.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -96,7 +93,15 @@ class _ProfilePageState extends State<ProfilePage> {
         replaceAvatar: _replaceAvatar,
         avatar: _image,
       );
-      if (mounted) widget.onSave(profile);
+      if (mounted) {
+        setState(() {
+          _replaceAvatar = false;
+          _image = null;
+        });
+        widget.onSave(profile);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Profile saved.')));
+      }
     } on SessionApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } finally {
@@ -116,104 +121,89 @@ class _ProfilePageState extends State<ProfilePage> {
     final hasPhoto = _replaceAvatar
         ? _image != null
         : widget.profile.avatarId != null;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Edit profil'),
-        leading: BackButton(onPressed: widget.onBack),
-      ),
-      body: PastelBackground(
-        child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: ListView(
-                padding: const EdgeInsets.all(24),
-                children: [
-                  Center(
-                    child: ProfileAvatar(
-                      radius: 46,
-                      profile: _replaceAvatar ? null : widget.profile,
-                      session: widget.session,
-                      image: _image,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 8,
-                    children: [
-                      TextButton.icon(
-                        onPressed: _busy
-                            ? null
-                            : () => _selectPhoto(
-                                () => _picker.pickImage(
-                                  source: ImageSource.gallery,
-                                  maxWidth: 384,
-                                  maxHeight: 384,
-                                  requestFullMetadata: false,
-                                ),
-                              ),
-                        icon: const Icon(Icons.photo_outlined),
-                        label: const Text('Pilih foto'),
-                      ),
-                      if (hasPhoto)
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () => setState(() {
-                                  _replaceAvatar = true;
-                                  _image = null;
-                                }),
-                          child: const Text('Hapus foto'),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            Center(
+              child: ProfileAvatar(
+                radius: 46,
+                profile: _replaceAvatar ? null : widget.profile,
+                session: widget.session,
+                image: _image,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              children: [
+                TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => _selectPhoto(
+                          () => _picker.pickImage(
+                            source: ImageSource.gallery,
+                            maxWidth: 384,
+                            maxHeight: 384,
+                            requestFullMetadata: false,
+                          ),
                         ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  Form(
-                    key: _form,
-                    child: TextFormField(
-                      controller: _name,
-                      enabled: !_busy,
-                      maxLength: 48,
-                      textCapitalization: TextCapitalization.words,
-                      textInputAction: TextInputAction.done,
-                      decoration: const InputDecoration(
-                        labelText: 'Nama tampilan',
-                      ),
-                      validator: (name) => (name?.length ?? 0) > 48
-                          ? 'Maksimal 48 karakter.'
-                          : null,
-                      onFieldSubmitted: (_) => unawaited(_save()),
-                    ),
-                  ),
-                  Text(
-                    '@${widget.profile.username}',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  if (_error case final error?) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      error,
-                      style: TextStyle(color: theme.colorScheme.error),
-                    ),
-                  ],
-                  const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: _busy ? null : _save,
-                    child: const Text('Simpan profil'),
-                  ),
+                  icon: const Icon(Icons.photo_outlined),
+                  label: const Text('Choose photo'),
+                ),
+                if (hasPhoto)
                   TextButton(
                     onPressed: _busy
                         ? null
-                        : () => showRecovery(context, widget.session),
-                    child: const Text('Kontak pemulihan'),
+                        : () => setState(() {
+                            _replaceAvatar = true;
+                            _image = null;
+                          }),
+                    child: const Text('Remove photo'),
                   ),
-                ],
+              ],
+            ),
+            const SizedBox(height: 20),
+            Form(
+              key: _form,
+              child: TextFormField(
+                controller: _name,
+                enabled: !_busy,
+                maxLength: 48,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.done,
+                decoration: const InputDecoration(labelText: 'Display name'),
+                validator: (name) => (name?.length ?? 0) > 48
+                    ? 'Use up to 48 characters.'
+                    : null,
+                onFieldSubmitted: (_) => unawaited(_save()),
               ),
             ),
-          ),
+            Text(
+              '@${widget.profile.username}',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (_error case final error?) ...[
+              const SizedBox(height: 12),
+              Text(error, style: TextStyle(color: theme.colorScheme.error)),
+            ],
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: _busy ? null : _save,
+              child: const Text('Save profile'),
+            ),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => showRecovery(context, widget.session),
+              child: const Text('Recovery contact'),
+            ),
+          ],
         ),
       ),
     );
@@ -222,7 +212,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
 Future<Uint8List> _avatarThumbnail(XFile file) async {
   if (await file.length() > 4 * 1024 * 1024) {
-    throw const FormatException('Foto terlalu besar.');
+    throw const FormatException('The image is too large.');
   }
   final codec = await ui.instantiateImageCodec(await file.readAsBytes());
   try {
@@ -249,7 +239,7 @@ Future<Uint8List> _avatarThumbnail(XFile file) async {
             format: ui.ImageByteFormat.png,
           );
           if (png == null) {
-            throw const FormatException('Foto tidak bisa disimpan.');
+            throw const FormatException('The image could not be saved.');
           }
           return Uint8List.sublistView(png);
         } finally {

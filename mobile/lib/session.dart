@@ -41,7 +41,9 @@ class AccountSession {
   factory AccountSession.restore(String stored) {
     final data = jsonDecode(stored) as Map<String, dynamic>;
     final server = parseServer(data['server'] as String);
-    if (server == null) throw const FormatException('Alamat sesi tidak valid.');
+    if (server == null) {
+      throw const FormatException('Invalid saved server address.');
+    }
     return AccountSession(
       server,
       data['token'] as String,
@@ -63,6 +65,7 @@ class SessionController extends ChangeNotifier {
   final _profileChanges = StreamController<String>.broadcast();
   final _avatars = <String, ({String avatarId, Future<Uint8List?> image})>{};
   final _callEvents = StreamController<Map<String, dynamic>>.broadcast();
+  final _groupEvents = StreamController<Map<String, dynamic>>.broadcast();
   static const _storageKey = 'netconnect.session.v1';
   io.Socket? _socket;
 
@@ -73,40 +76,82 @@ class SessionController extends ChangeNotifier {
   bool busy = false;
   bool restoring = true;
   LanLink link = LanLink.disconnected;
+  bool isAdmin = false;
   Stream<String> get chatChanges => _chatChanges.stream;
   Stream<String> get profileChanges => _profileChanges.stream;
   Stream<Map<String, dynamic>> get callEvents => _callEvents.stream;
+  Stream<Map<String, dynamic>> get groupEvents => _groupEvents.stream;
 
   Future<void> sendCall(
     String type,
     String id, [
     Map<String, Object?> data = const {},
-  ]) async {
+  ]) => _sendSignal('call:command', type, id, data);
+
+  Future<void> sendGroup(
+    String type,
+    String id, [
+    Map<String, Object?> data = const {},
+  ]) => _sendSignal('group:command', type, id, data);
+
+  Future<void> _sendSignal(
+    String channel,
+    String type,
+    String id,
+    Map<String, Object?> data,
+  ) async {
     final socket = _socket;
     if (socket == null || !socket.connected || busy) {
-      throw const SessionApiException('Koneksi ke server terputus.');
+      throw const SessionApiException('The server connection was lost.');
     }
     final dynamic reply;
     try {
-      reply = await socket.timeout(5000).emitWithAckAsync('call:command', {
+      reply = await socket.timeout(5000).emitWithAckAsync(channel, {
         ...data,
         'type': type,
         'id': id,
       });
     } on Object {
-      throw const SessionApiException('Server tidak merespons panggilan.');
+      throw const SessionApiException(
+        'The server did not respond to the call.',
+      );
     }
     if (reply is Map && reply['ok'] == true) return;
-    throw SessionApiException(switch (reply is Map ? reply['code'] : null) {
-      'BUSY' => 'Akun sedang dalam panggilan.',
+    final code = reply is Map ? reply['code'] as String? : null;
+    throw SessionApiException(switch (code) {
+      'BUSY' => 'An account is already in a call.',
       'UNAVAILABLE' =>
-        'Akun belum bisa dihubungi. Buka NetConnect di perangkat tujuan.',
-      'RATE_LIMITED' =>
-        'Terlalu banyak percobaan panggilan. Coba lagi sebentar.',
-      'OFFICE_CLOSED' => 'Panggilan baru bisa dimulai saat jam kerja.',
-      'STALE' => 'Panggilan sudah berakhir.',
-      _ => 'Server tidak dapat memproses panggilan.',
-    });
+        channel == 'group:command'
+            ? 'Open the latest NetConnect on every invited device.'
+            : 'The contact is unavailable. Ask them to open NetConnect.',
+      'RATE_LIMITED' => 'Too many attempts. Try again shortly.',
+      'OFFICE_CLOSED' => 'New calls are available during working hours.',
+      'STALE' => 'The call has ended.',
+      _ => 'The server could not process the call.',
+    }, code: code);
+  }
+
+  Future<Map<String, dynamic>> serverPerformance() =>
+      _requestAuthenticated('GET', '/api/v1/admin/server');
+  Future<Map<String, dynamic>> userStatistics() =>
+      _requestAuthenticated('GET', '/api/v1/admin/statistics');
+  Future<Map<String, dynamic>> saveServerPort(int port) =>
+      _requestAuthenticated(
+        'PUT',
+        '/api/v1/admin/server/port',
+        body: {'port': port},
+      );
+
+  Future<void> markRead(ChatPeer peer, int lastId) async {
+    try {
+      await _requestChat(
+        'PUT',
+        '/with/${Uri.encodeComponent(peer.id)}/read',
+        body: {'lastId': lastId},
+      );
+    } on SessionApiException catch (error) {
+      if (error.status != HttpStatus.notFound) rethrow;
+    }
   }
 
   Future<List<ChatPeer>> listPeers() async {
@@ -242,7 +287,7 @@ class SessionController extends ChangeNotifier {
   }) async {
     final account = _account;
     if (account == null || busy) {
-      throw const SessionApiException('Silakan masuk kembali.');
+      throw const SessionApiException('Sign in again.');
     }
     try {
       return await _network.request(
@@ -261,7 +306,7 @@ class SessionController extends ChangeNotifier {
       rethrow;
     } on Exception {
       throw const SessionApiException(
-        'Gagal menghubungi NetConnect. Periksa koneksi dan versi server.',
+        'Check your network connection and NetConnect server version.',
       );
     }
   }
@@ -275,7 +320,7 @@ class SessionController extends ChangeNotifier {
         _connect(account);
       }
     } on Object {
-      message = 'Sesi tersimpan gagal dibuka. Silakan masuk kembali.';
+      message = 'The saved session could not be restored. Sign in again.';
     } finally {
       restoring = false;
       notifyListeners();
@@ -309,9 +354,7 @@ class SessionController extends ChangeNotifier {
   }) async {
     final server = parseServer(address);
     if (server == null) {
-      throw const SessionApiException(
-        'Masukkan alamat server HTTPS yang valid.',
-      );
+      throw const SessionApiException('Enter a valid HTTPS server address.');
     }
     try {
       final data = await _network.request(
@@ -322,18 +365,15 @@ class SessionController extends ChangeNotifier {
             : '/api/v1/recovery/reset',
         body: {'login': login, 'code': ?code, 'password': ?password},
       );
-      return data['message'] as String? ??
-          'Kata sandi sudah diperbarui. Silakan masuk.';
+      return data['message'] as String? ?? 'Password updated. Sign in again.';
     } on SessionApiException {
       rethrow;
     } on TlsException {
       throw const SessionApiException(
-        'Sertifikat server tidak cocok dengan alamat atau CA pada build ini.',
+        'The server certificate does not match its address or the configured CA.',
       );
     } on Exception {
-      throw const SessionApiException(
-        'Server gagal dihubungi. Periksa jaringan dan alamat server.',
-      );
+      throw const SessionApiException('Check the network and server address.');
     }
   }
 
@@ -387,16 +427,18 @@ class SessionController extends ChangeNotifier {
         await _storage.write(key: _storageKey, value: account.encode());
       } on Exception {
         await _network.tryRevoke(account);
-        throw const SessionApiException('Sesi gagal disimpan di perangkat.');
+        throw const SessionApiException(
+          'The session could not be saved on this device.',
+        );
       }
       _connect(account);
     } on SessionApiException catch (error) {
       message = error.message;
     } on TlsException {
-      message =
-          'Sertifikat server tidak cocok dengan alamat atau CA pada build ini.';
+      message = 'The server certificate does not match its address or the configured CA.';
     } on Object {
-      message = 'Server gagal dihubungi. Cek Wi-Fi, alamat server, dan izin jaringan lokal.';
+      message =
+          'Check Wi-Fi, the server address, and local network permission.';
     } finally {
       _setBusy(false);
     }
@@ -411,10 +453,10 @@ class SessionController extends ChangeNotifier {
       _clearAccount();
       notifyListeners();
       if (!await _network.tryRevoke(account)) {
-        message = 'Sesi dihapus dari perangkat. Server belum bisa dihubungi.';
+        message = 'Signed out on this device. The server could not be reached.';
       }
     } on Exception {
-      message = 'Sesi gagal dihapus dari perangkat. Coba keluar lagi.';
+      message = 'The session could not be removed. Sign out again.';
     } finally {
       _setBusy(false);
     }
@@ -433,7 +475,10 @@ class SessionController extends ChangeNotifier {
     link = LanLink.connecting;
     final socket = _network.openSocket(account);
     _socket = socket;
-    socket.onConnect((_) => _updateLink(socket, LanLink.connected));
+    socket.onConnect((_) {
+      _updateLink(socket, LanLink.connected);
+      unawaited(_loadRole(socket, account));
+    });
     socket.onDisconnect((reason) {
       if (_socket != socket) return;
       if (reason == 'io server disconnect') {
@@ -456,6 +501,11 @@ class SessionController extends ChangeNotifier {
       if (_socket != socket || event is! Map<String, dynamic>) return;
       _callEvents.add(event);
     });
+    socket.on('group:event', (event) {
+      if (_socket == socket && event is Map<String, dynamic>) {
+        _groupEvents.add(event);
+      }
+    });
     socket.onConnectError((error) {
       if (_socket != socket) return;
       final data = error is Map ? error['data'] : null;
@@ -469,16 +519,35 @@ class SessionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _loadRole(io.Socket socket, AccountSession account) async {
+    try {
+      final data = await _network.request(
+        account.server,
+        'GET',
+        path: '/api/v1/session',
+        token: account.token,
+      );
+      if (_socket != socket) return;
+      isAdmin = (data['user'] as Map?)?['role'] == 'admin';
+      notifyListeners();
+    } on SessionApiException catch (error) {
+      if (_socket == socket && error.status == HttpStatus.unauthorized) {
+        await _expire();
+      }
+    } on Exception {
+      // A reconnect will refresh the role again.
+    }
+  }
+
   Future<void> _expire() async {
     if (busy) return;
     _setBusy(true);
     _clearAccount();
-    message = 'Sesi berakhir. Silakan masuk kembali.';
+    message = 'Session expired. Sign in again.';
     try {
       await _storage.delete(key: _storageKey);
     } on Exception {
-      message =
-          'Sesi berakhir dan gagal dihapus. Masuk kembali untuk menggantinya.';
+      message = 'Session expired. Sign in to replace the saved session.';
     } finally {
       _setBusy(false);
     }
@@ -489,6 +558,7 @@ class SessionController extends ChangeNotifier {
     _socket = null;
     socket?.dispose();
     _account = null;
+    isAdmin = false;
     _avatars.clear();
     link = LanLink.disconnected;
   }
@@ -512,6 +582,7 @@ class SessionController extends ChangeNotifier {
     unawaited(_chatChanges.close());
     unawaited(_profileChanges.close());
     unawaited(_callEvents.close());
+    unawaited(_groupEvents.close());
     super.dispose();
   }
 }
@@ -575,7 +646,8 @@ class _SessionNetwork {
     final data = jsonDecode(text) as Map<String, dynamic>;
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw SessionApiException(
-        data['message'] as String? ?? 'Server gagal memproses permintaan.',
+        data['message'] as String? ??
+            'The server could not process the request.',
         status: response.statusCode,
         code: data['code'] as String?,
       );
@@ -597,7 +669,11 @@ class _SessionNetwork {
       account.server.origin,
       io.OptionBuilder()
           .setTransports(['websocket'])
-          .setAuth({'token': account.token, 'calls': supportsCalls})
+          .setAuth({
+            'token': account.token,
+            'calls': supportsCalls,
+            'groups': supportsCalls,
+          })
           .enableForceNew()
           .disableAutoConnect()
           .setTimeout(_timeout.inMilliseconds)

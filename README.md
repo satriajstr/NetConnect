@@ -1,6 +1,6 @@
 # NetConnect
 
-NetConnect adalah aplikasi komunikasi LAN untuk Android dan iPhone. Versi saat ini menyediakan akun lokal, login, penyimpanan sesi, chat teks, serta panggilan suara dan video 1-to-1. Panggilan menampilkan status koneksi media dan durasi. Panel metrik kualitas panggilan dijadwalkan pada tahap berikutnya.
+NetConnect adalah aplikasi komunikasi LAN untuk Android, iPhone, dan web. Aplikasi menyediakan akun lokal, chat teks dengan badge pesan belum dibaca, serta panggilan suara dan video pribadi dan grup. Status baca disimpan per akun.
 
 ## Setup server dan admin di Windows
 
@@ -19,7 +19,11 @@ npm start
 
 Pada penyalaan pertama, buka `https://127.0.0.1:3443/setup` dari browser di PC yang menjalankan server. Gunakan kode setup yang tampil di terminal. Setelah admin tersimpan, server menutup setup dan berpindah ke alamat LAN yang dikonfigurasi. Pada penyalaan berikutnya server langsung membuka alamat tersebut. Browser perlu mempercayai CA LAN dalam `server/data/tls/ca.pem`. Pasang hanya sertifikat CA yang berasal dari PC server sendiri dan simpan kunci privatnya di server.
 
-Buka `/admin` lewat web dengan akun admin untuk membuat atau mencabut undangan, mengatur jam kerja, serta mengaktifkan atau menonaktifkan anggota. Kode undangan sekali pakai berlaku 24 jam. Anggota membuka **Gabung dengan kode** di Android, iOS, atau web, lalu memilih username, kata sandi, dan satu kontak berupa email atau nomor HP. Akun yang dinonaktifkan kehilangan sesi aktif. Web menyediakan chat 1-to-1. Panggilan suara dan video tersedia di aplikasi Android dan iOS.
+Buka `/admin` lewat web dengan akun admin untuk membuat atau mencabut undangan, mengatur jam kerja, serta mengaktifkan atau menonaktifkan anggota. Kode undangan sekali pakai berlaku 24 jam. Anggota membuka **Gabung dengan kode** di Android, iOS, atau web, lalu memilih username, kata sandi, dan satu kontak berupa email atau nomor HP. Akun yang dinonaktifkan kehilangan sesi aktif. Buka `/chat` untuk chat, telepon, dan video 1-to-1 dari browser. Panggilan web memerlukan HTTPS yang dipercaya serta izin mikrofon dan kamera sesuai jenis panggilan.
+
+Untuk panggilan grup, pilih ikon grup pada daftar chat dan undang dua atau tiga kontak. Maksimal empat peserta menggunakan koneksi WebRTC langsung antarpeserta. Masing-masing perangkat perlu membuka versi NetConnect yang mendukung group call dan dapat menjangkau perangkat lain di LAN.
+
+Dashboard web dan tab admin mobile menampilkan kondisi proses, database, koneksi realtime, serta statistik akun. Server mengambil sampel CPU dan RAM setiap 1,5 detik dan hanya menyimpan lima detik terakhir di memori. Tes internet manual di web mengambil sampel latensi HTTPS, unduh, dan unggah dari PC server ke Cloudflare. Jika PC hanya memiliki koneksi LAN, chat dan panggilan lokal tetap berjalan. Admin bisa menyimpan port HTTPS untuk start berikutnya dari web atau mobile. Pastikan firewall PC mengizinkan port baru di subnet lokal, restart server, lalu gunakan alamat baru pada browser dan aplikasi. Jika port tersebut tidak dapat dibuka saat startup, server mencoba `NETCONNECT_PORT` atau port bawaan `3443`.
 
 Di luar jam kerja, pengiriman langsung dan panggilan baru dijeda. Anggota bisa menyimpan pesan untuk jam kerja berikutnya atau membatalkannya sebelum dikirim. Zona waktu yang tersedia adalah WIB, WITA, dan WIT dengan satu rentang jam mulai dan berakhir pada hari yang sama.
 

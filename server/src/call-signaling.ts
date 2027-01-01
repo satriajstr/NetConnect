@@ -1,5 +1,6 @@
 import type { Server, Socket } from 'socket.io';
 import type { User, UserProfile } from './store.js';
+import { createGroupSignaling, validIce } from './group-signaling.js';
 
 type Participant = { user: User; socket: Socket };
 type Call = {
@@ -14,6 +15,14 @@ type Reply = (result: { ok: true } | { ok: false; code: string }) => void;
 
 export function createCallSignaling(io: Server, profileForUser: (id: string) => UserProfile | undefined, callsOpen: () => boolean) {
   const active = new Map<string, Call>();
+  function findDevice(id: string, capability: 'calls' | 'groups') {
+    const room = io.sockets.adapter.rooms.get(`user:${id}`);
+    return [...(room ?? [])].reverse().map(socketId => io.sockets.sockets.get(socketId))
+      .find(device => device?.connected && device.handshake.auth[capability] === true);
+  }
+  const groups = createGroupSignaling({
+    directBusy: id => active.has(id), findDevice: id => findDevice(id, 'groups'), profile: profileForUser, open: callsOpen,
+  });
 
   function end(call: Call, reason: string, except?: Socket) {
     clearTimeout(call.timer);
@@ -29,11 +38,17 @@ export function createCallSignaling(io: Server, profileForUser: (id: string) => 
     call.timer.unref();
   }
 
-  return (socket: Socket, user: User) => {
+  function attach(socket: Socket, user: User) {
     if (socket.handshake.auth.calls !== true) return;
 
     let attempts = 0;
     let windowEnd = 0;
+    function allowInvitation() {
+      const now = Date.now();
+      if (now >= windowEnd) { windowEnd = now + 30_000; attempts = 0; }
+      return ++attempts <= 6;
+    }
+    groups.attach(socket, user, allowInvitation);
     socket.on('call:command', (data: unknown, reply: Reply) => {
       if (typeof reply !== 'function') return;
       const fail = (code: string) => reply({ ok: false, code });
@@ -47,18 +62,10 @@ export function createCallSignaling(io: Server, profileForUser: (id: string) => 
         if (!callsOpen()) return fail('OFFICE_CLOSED');
         if (typeof peerId !== 'string' || peerId.length > 36 || peerId === user.id ||
             (mode !== 'voice' && mode !== 'video')) return fail('INVALID');
-        const now = Date.now();
-        if (now >= windowEnd) {
-          windowEnd = now + 30_000;
-          attempts = 0;
-        }
-        if (++attempts > 6) return fail('RATE_LIMITED');
-        if (active.has(user.id) || active.has(peerId)) return fail('BUSY');
+        if (!allowInvitation()) return fail('RATE_LIMITED');
+        if ([user.id, peerId].some(id => active.has(id) || groups.busy(id))) return fail('BUSY');
 
-        const room = io.sockets.adapter.rooms.get(`user:${peerId}`);
-        const target = [...(room ?? [])].reverse()
-          .map(socketId => io.sockets.sockets.get(socketId))
-          .find(device => device?.connected && device.handshake.auth.calls === true);
+        const target = findDevice(peerId, 'calls');
         if (!target) return fail('UNAVAILABLE');
 
         const call: Call = {
@@ -101,11 +108,7 @@ export function createCallSignaling(io: Server, profileForUser: (id: string) => 
         return ok();
       }
       if (type === 'ice' && (isCaller ? call.phase === 'offered' || call.phase === 'answered' : call.phase === 'answered')) {
-        if (typeof candidate !== 'string' || !candidate.startsWith('candidate:') || candidate.length > 2048 ||
-            (sdpMid !== null && (typeof sdpMid !== 'string' || sdpMid.length > 64)) ||
-            (sdpMLineIndex !== null && (typeof sdpMLineIndex !== 'number' ||
-              !Number.isInteger(sdpMLineIndex) || sdpMLineIndex < 0 || sdpMLineIndex > 15)) ||
-            (sdpMid === null && sdpMLineIndex === null)) return fail('INVALID');
+        if (!validIce({ candidate, sdpMid, sdpMLineIndex })) return fail('INVALID');
         const count = call.iceCounts.get(socket.id) ?? 0;
         if (count >= 128) return fail('INVALID');
         call.iceCounts.set(socket.id, count + 1);
@@ -121,5 +124,7 @@ export function createCallSignaling(io: Server, profileForUser: (id: string) => 
         end(call, 'disconnected', socket);
       }
     });
-  };
+  }
+
+  return { attach, count: () => active.size / 2 + groups.count() };
 }

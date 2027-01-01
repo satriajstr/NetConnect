@@ -33,11 +33,11 @@ class CallPage extends StatelessWidget {
     final outgoing = call.stage == CallStage.outgoing;
     final stageLabel = switch (call.stage) {
       CallStage.incoming =>
-        call.video ? 'Panggilan video masuk' : 'Panggilan suara masuk',
-      CallStage.outgoing => 'Memanggil…',
-      CallStage.connecting => 'Menghubungkan media…',
-      CallStage.connected => 'Media terhubung · $_duration',
-      CallStage.reconnecting => 'Memulihkan koneksi media…',
+        call.video ? 'Incoming video call' : 'Incoming voice call',
+      CallStage.outgoing => 'Calling…',
+      CallStage.connecting => 'Connecting media…',
+      CallStage.connected => 'Connected · $_duration',
+      CallStage.reconnecting => 'Reconnecting media…',
     };
     final local = call.localVideo;
     final remote = call.remoteVideo;
@@ -72,7 +72,7 @@ class CallPage extends StatelessWidget {
       backgroundColor: colors.surface,
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        title: Text(call.video ? 'Panggilan video' : 'Panggilan suara'),
+        title: Text(call.video ? 'Video call' : 'Voice call'),
       ),
       body: PastelBackground(
         child: SafeArea(
@@ -151,15 +151,15 @@ class CallPage extends StatelessWidget {
                     if (call.mediaReady) ...[
                       IconButton.filledTonal(
                         tooltip: call.muted
-                            ? 'Nyalakan mikrofon'
-                            : 'Bisukan mikrofon',
+                            ? 'Unmute microphone'
+                            : 'Mute microphone',
                         onPressed: controller.toggleMute,
                         icon: Icon(call.muted ? Icons.mic_off : Icons.mic),
                       ),
                       IconButton.filledTonal(
                         tooltip: call.speaker
-                            ? 'Nonaktifkan speaker'
-                            : 'Aktifkan speaker',
+                            ? 'Turn speaker off'
+                            : 'Turn speaker on',
                         onPressed: controller.toggleSpeaker,
                         icon: Icon(
                           call.speaker ? Icons.volume_up : Icons.hearing,
@@ -168,8 +168,8 @@ class CallPage extends StatelessWidget {
                       if (call.video)
                         IconButton.filledTonal(
                           tooltip: call.cameraOn
-                              ? 'Matikan kamera'
-                              : 'Nyalakan kamera',
+                              ? 'Turn camera off'
+                              : 'Turn camera on',
                           onPressed: controller.toggleCamera,
                           icon: Icon(
                             call.cameraOn ? Icons.videocam : Icons.videocam_off,
@@ -185,17 +185,17 @@ class CallPage extends StatelessWidget {
                       icon: const Icon(Icons.call_end),
                       label: Text(
                         incoming
-                            ? 'Tolak'
+                            ? 'Decline'
                             : outgoing
-                            ? 'Batal'
-                            : 'Akhiri',
+                            ? 'Cancel'
+                            : 'End call',
                       ),
                     ),
                     if (incoming)
                       FilledButton.icon(
                         onPressed: controller.accept,
                         icon: Icon(call.video ? Icons.videocam : Icons.call),
-                        label: const Text('Terima'),
+                        label: const Text('Accept'),
                       ),
                   ],
                 ),

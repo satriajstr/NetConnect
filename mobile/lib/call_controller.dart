@@ -68,13 +68,14 @@ class NetConnectCall {
 }
 
 class CallController extends ChangeNotifier {
-  CallController(this._session, {required this.showMessage}) {
+  CallController(this._session, {required this.showMessage, this.blocked}) {
     _subscription = _session.callEvents.listen(_onEvent);
     _session.addListener(_onLink);
   }
 
   final SessionController _session;
   final ValueChanged<String> showMessage;
+  final bool Function()? blocked;
   late final StreamSubscription<Map<String, dynamic>> _subscription;
   NetConnectCall? _current;
   NetConnectCall? get current => _current;
@@ -86,6 +87,7 @@ class CallController extends ChangeNotifier {
       _foreground &&
       !_releasing &&
       _current == null &&
+      blocked?.call() != true &&
       !_session.busy &&
       _session.link == LanLink.connected;
 
@@ -108,7 +110,7 @@ class CallController extends ChangeNotifier {
     final call = NetConnectCall(id, peer, mode, CallStage.outgoing);
     _current = call;
     notifyListeners();
-    _setDeadline(call, const Duration(seconds: 35), 'Panggilan tidak dijawab.');
+    _setDeadline(call, const Duration(seconds: 35), 'No answer.');
     _run(
       call,
       () => _session.sendCall('invite', id, {
@@ -170,7 +172,7 @@ class CallController extends ChangeNotifier {
       notifyListeners();
     } on Object {
       if (reportFailure && _isCurrent(call)) {
-        showMessage('Output suara tidak bisa diubah.');
+        showMessage('The audio route could not be changed.');
       }
     }
   }
@@ -179,7 +181,7 @@ class CallController extends ChangeNotifier {
     if (_session.link != LanLink.connected && _current != null) {
       _finish(
         _current!,
-        notice: 'Panggilan terputus. Koneksi ke server hilang.',
+        notice: 'The call ended because the server connection was lost.',
       );
     }
     notifyListeners();
@@ -211,11 +213,7 @@ class CallController extends ChangeNotifier {
         CallStage.incoming,
       );
       _current = call;
-      _setDeadline(
-        call,
-        const Duration(seconds: 35),
-        'Panggilan tidak dijawab.',
-      );
+      _setDeadline(call, const Duration(seconds: 35), 'No answer.');
       notifyListeners();
       return;
     }
@@ -227,16 +225,14 @@ class CallController extends ChangeNotifier {
         _finish(
           call,
           notice: switch (data['reason']) {
-            'declined' => 'Panggilan ditolak.',
-            'unavailable' =>
-              'Perangkat tujuan sedang tidak siap menerima panggilan.',
-            'unanswered' => 'Panggilan tidak dijawab.',
+            'declined' => 'The call was declined.',
+            'unavailable' => 'The other device is unavailable.',
+            'unanswered' => 'No answer.',
             'setup-timeout' ||
-            'failed' => 'Koneksi media tidak berhasil dibuat.',
-            'disconnected' =>
-              'Panggilan terputus. Perangkat lawan kehilangan koneksi.',
-            'cancelled' => 'Panggilan dibatalkan.',
-            _ => 'Panggilan berakhir.',
+            'failed' => 'The media connection could not be established.',
+            'disconnected' => 'The other device disconnected.',
+            'cancelled' => 'The call was canceled.',
+            _ => 'The call ended.',
           },
         );
       case 'accepted' when call.stage == CallStage.outgoing:
@@ -285,7 +281,7 @@ class CallController extends ChangeNotifier {
     _setDeadline(
       call,
       const Duration(seconds: 40),
-      'Media tidak terhubung. Periksa jaringan kedua perangkat.',
+      'Media could not connect. Check the local network.',
     );
     notifyListeners();
   }
@@ -306,8 +302,8 @@ class CallController extends ChangeNotifier {
     } on Object {
       throw SessionApiException(
         call.video
-            ? 'Kamera atau mikrofon tidak bisa digunakan. Periksa izin NetConnect.'
-            : 'Mikrofon tidak bisa digunakan. Periksa izin NetConnect.',
+            ? 'Check the camera and microphone permissions for NetConnect.'
+            : 'Check the microphone permission for NetConnect.',
       );
     }
     if (!_isCurrent(call)) return;
@@ -412,7 +408,7 @@ class CallController extends ChangeNotifier {
         _setDeadline(
           call,
           const Duration(seconds: 10),
-          'Koneksi media terputus.',
+          'The media connection was lost.',
         );
         notifyListeners();
       case RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
@@ -421,7 +417,7 @@ class CallController extends ChangeNotifier {
           call,
           sendEnd: true,
           reason: 'failed',
-          notice: 'Koneksi media gagal. Periksa jaringan kedua perangkat.',
+          notice: 'The media connection failed. Check the local network.',
         );
       default:
         break;
@@ -449,7 +445,7 @@ class CallController extends ChangeNotifier {
           reason: 'failed',
           notice: error is SessionApiException
               ? error.message
-              : 'Panggilan gagal menyiapkan koneksi media.',
+              : 'The call could not set up media.',
         );
       }
     });

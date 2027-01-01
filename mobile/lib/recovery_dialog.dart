@@ -47,7 +47,7 @@ class _RecoveryDialogState extends State<_RecoveryDialog> {
     final info = await widget.session.recoveryContact();
     if (!mounted) return;
     _identity.text = info.contact ?? '';
-    _message = info.verified ? 'Kontak saat ini sudah terverifikasi.' : null;
+    _message = info.verified ? 'The current contact is verified.' : null;
   });
 
   Future<void> _run(Future<void> Function() action) async {
@@ -72,16 +72,16 @@ class _RecoveryDialogState extends State<_RecoveryDialog> {
   Future<void> _request() => _run(() async {
     final identity = _identity.text.trim();
     if (identity.isEmpty) {
-      throw const SessionApiException('Isi akun atau kontak terlebih dahulu.');
+      throw const SessionApiException('Enter your account or contact first.');
     }
     if (_verify) {
       if (_password.text.isEmpty) {
-        throw const SessionApiException('Masukkan kata sandi saat ini.');
+        throw const SessionApiException('Enter your current password.');
       }
       await widget.session.requestVerification(identity, _password.text);
       if (!mounted) return;
       _password.clear();
-      _message = 'Kode verifikasi diminta.';
+      _message = 'Verification code requested.';
     } else {
       final message = await widget.session.recover(widget.address!, identity);
       if (!mounted) return;
@@ -93,12 +93,12 @@ class _RecoveryDialogState extends State<_RecoveryDialog> {
   Future<void> _submit() => _run(() async {
     final code = _code.text.trim();
     if (code.isEmpty) {
-      throw const SessionApiException('Masukkan kode yang kamu terima.');
+      throw const SessionApiException('Enter the code you received.');
     }
     if (_verify) {
       await widget.session.verifyRecoveryContact(code);
       if (!mounted) return;
-      _message = 'Kontak sudah terverifikasi.';
+      _message = 'Contact verified.';
     } else {
       final message = await widget.session.recover(
         widget.address!,
@@ -126,7 +126,7 @@ class _RecoveryDialogState extends State<_RecoveryDialog> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return AlertDialog(
-      title: Text(_verify ? 'Kontak pemulihan' : 'Lupa kata sandi'),
+      title: Text(_verify ? 'Recovery contact' : 'Reset your password'),
       scrollable: true,
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -138,8 +138,8 @@ class _RecoveryDialogState extends State<_RecoveryDialog> {
               enabled: !_busy && (!_verify || !_codeEntry),
               decoration: InputDecoration(
                 labelText: _verify
-                    ? 'Email atau nomor HP'
-                    : 'Username, email, atau nomor HP',
+                    ? 'Email or phone number'
+                    : 'Username, email or phone number',
               ),
             ),
             if (_codeEntry) ...[
@@ -148,7 +148,7 @@ class _RecoveryDialogState extends State<_RecoveryDialog> {
                 controller: _code,
                 enabled: !_busy,
                 autocorrect: false,
-                decoration: const InputDecoration(labelText: 'Kode'),
+                decoration: const InputDecoration(labelText: 'Code'),
               ),
             ],
             if (_verify != _codeEntry) ...[
@@ -158,9 +158,7 @@ class _RecoveryDialogState extends State<_RecoveryDialog> {
                 enabled: !_busy,
                 obscureText: true,
                 decoration: InputDecoration(
-                  labelText: _verify
-                      ? 'Kata sandi saat ini'
-                      : 'Kata sandi baru',
+                  labelText: _verify ? 'Current password' : 'New password',
                 ),
               ),
             ],
@@ -175,14 +173,14 @@ class _RecoveryDialogState extends State<_RecoveryDialog> {
           if (!_verify && !_codeEntry && !_complete)
             TextButton(
               onPressed: _busy ? null : () => setState(() => _codeEntry = true),
-              child: const Text('Saya sudah punya kode'),
+              child: const Text('I have a code'),
             ),
         ],
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Tutup'),
+          child: const Text('Close'),
         ),
         if (!_complete)
           FilledButton(
@@ -192,7 +190,7 @@ class _RecoveryDialogState extends State<_RecoveryDialog> {
                 ? _submit
                 : _request,
             child: Text(
-              _codeEntry ? (_verify ? 'Verifikasi' : 'Simpan') : 'Minta kode',
+              _codeEntry ? (_verify ? 'Verify' : 'Save') : 'Request code',
             ),
           ),
       ],

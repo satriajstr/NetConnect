@@ -28,9 +28,11 @@ class ChatPeer extends UserProfile {
     super.displayName,
     super.avatarId,
     this.lastMessage,
+    this.unreadCount = 0,
   });
 
   final ChatPreview? lastMessage;
+  final int unreadCount;
 
   factory ChatPeer.fromJson(Map<String, dynamic> json) {
     final profile = UserProfile.fromJson(json);
@@ -40,6 +42,7 @@ class ChatPeer extends UserProfile {
       username: profile.username,
       displayName: profile.displayName,
       avatarId: profile.avatarId,
+      unreadCount: json['unreadCount'] as int? ?? 0,
       lastMessage: preview is Map<String, dynamic>
           ? ChatPreview.fromJson(preview)
           : null,

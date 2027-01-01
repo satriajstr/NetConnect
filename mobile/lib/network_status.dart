@@ -6,10 +6,20 @@ import 'package:material_ui/material_ui.dart';
 import 'session.dart';
 
 class NetworkStatus extends StatefulWidget {
-  const NetworkStatus({required this.server, required this.link, super.key});
+  const NetworkStatus({
+    required this.server,
+    required this.link,
+    required this.expanded,
+    required this.onToggle,
+    this.onReconnect,
+    super.key,
+  });
 
   final Uri server;
   final LanLink link;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final VoidCallback? onReconnect;
 
   @override
   State<NetworkStatus> createState() => _NetworkStatusState();
@@ -62,18 +72,18 @@ class _NetworkStatusState extends State<NetworkStatus> {
 
   String get _networkLabel {
     final networks = _networks;
-    if (networks == null || networks.isEmpty) return 'Belum terdeteksi';
+    if (networks == null || networks.isEmpty) return 'Unknown';
     return networks
         .map(
           (network) => switch (network) {
             ConnectivityResult.wifi => 'Wi-Fi',
-            ConnectivityResult.mobile => 'Data seluler',
+            ConnectivityResult.mobile => 'Mobile data',
             ConnectivityResult.ethernet => 'Ethernet',
             ConnectivityResult.vpn => 'VPN',
             ConnectivityResult.bluetooth => 'Bluetooth',
-            ConnectivityResult.satellite => 'Satelit',
-            ConnectivityResult.other => 'Jaringan lain',
-            ConnectivityResult.none => 'Tidak ada jaringan',
+            ConnectivityResult.satellite => 'Satellite',
+            ConnectivityResult.other => 'Other network',
+            ConnectivityResult.none => 'No network',
           },
         )
         .toSet()
@@ -85,9 +95,9 @@ class _NetworkStatusState extends State<NetworkStatus> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final (icon, status) = switch (widget.link) {
-      LanLink.connected => (Icons.check_circle_outline, 'Terhubung ke server'),
-      LanLink.connecting => (Icons.sync, 'Menghubungkan ke server…'),
-      LanLink.disconnected => (Icons.link_off, 'Koneksi ke server terputus'),
+      LanLink.connected => (Icons.check_circle_outline, 'Connected'),
+      LanLink.connecting => (Icons.sync, 'Connecting to server…'),
+      LanLink.disconnected => (Icons.link_off, 'Server disconnected'),
     };
     final statusColor = widget.link == LanLink.disconnected
         ? colors.error
@@ -122,19 +132,53 @@ class _NetworkStatusState extends State<NetworkStatus> {
                     ),
                   ),
                 ),
+                if (widget.link == LanLink.disconnected)
+                  IconButton(
+                    tooltip: 'Reconnect',
+                    onPressed: widget.onReconnect,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                IconButton(
+                  tooltip: widget.expanded
+                      ? 'Hide server details'
+                      : 'Show server details',
+                  onPressed: widget.onToggle,
+                  icon: AnimatedRotation(
+                    turns: widget.expanded ? .5 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: const Icon(Icons.expand_more),
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 14),
-            _NetworkDetail(
-              Icons.dns_outlined,
-              'Server NetConnect',
-              widget.server.origin,
-            ),
-            const SizedBox(height: 12),
-            _NetworkDetail(
-              Icons.network_check,
-              'Jaringan perangkat',
-              _networkLabel,
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              alignment: Alignment.topCenter,
+              child: widget.expanded
+                  ? GestureDetector(
+                      onVerticalDragEnd: (details) {
+                        if ((details.primaryVelocity ?? 0) < -80) {
+                          widget.onToggle();
+                        }
+                      },
+                      child: Column(
+                        children: [
+                          const SizedBox(height: 14),
+                          _NetworkDetail(
+                            Icons.dns_outlined,
+                            'NetConnect server',
+                            widget.server.origin,
+                          ),
+                          const SizedBox(height: 12),
+                          _NetworkDetail(
+                            Icons.network_check,
+                            'Device network',
+                            _networkLabel,
+                          ),
+                        ],
+                      ),
+                    )
+                  : const SizedBox.shrink(),
             ),
           ],
         ),

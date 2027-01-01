@@ -16,6 +16,7 @@ export interface UserProfile extends User {
 
 interface ChatPeer extends UserProfile {
   lastMessage: { text: string; createdAt: number } | null;
+  unreadCount: number;
 }
 
 export class AccountConflict extends Error {}
@@ -148,6 +149,10 @@ export class Store {
         id INTEGER PRIMARY KEY CHECK (id = 1),
         hours TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS listener_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        port INTEGER NOT NULL CHECK (port BETWEEN 1024 AND 65535)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS verified_contacts (
         user_id TEXT PRIMARY KEY REFERENCES login_contacts(user_id) ON DELETE CASCADE
       ) STRICT;
@@ -171,6 +176,24 @@ export class Store {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS pending_due ON pending_messages(due_at);
     `);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'read_positions'").get()) {
+        this.db.exec(`
+          CREATE TABLE read_positions (
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            peer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            last_id INTEGER NOT NULL,
+            PRIMARY KEY (user_id, peer_id)
+          ) STRICT;
+          INSERT INTO read_positions SELECT recipient_id, sender_id, MAX(id) FROM messages GROUP BY recipient_id, sender_id;
+        `);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
     const columns = this.db.prepare('PRAGMA table_info(users)').all();
     if (!columns.some(column => column.name === 'role')) {
       this.db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member'))");
@@ -407,6 +430,19 @@ export class Store {
     return row ? JSON.parse(row.hours as string) as OfficeHours : defaultHours;
   }
 
+  getServerPort(): number | null {
+    const row = this.db.prepare('SELECT port FROM listener_settings WHERE id = 1').get();
+    return row ? Number(row.port) : null;
+  }
+
+  setServerPort(port: number) {
+    this.db.prepare('INSERT INTO listener_settings VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET port = excluded.port').run(port);
+  }
+
+  checkDatabase(): void {
+    this.db.prepare('SELECT id FROM listener_settings LIMIT 1').get();
+  }
+
   setOfficeHours(hours: OfficeHours, deliveryAt: number) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -450,9 +486,12 @@ export class Store {
     const rows = this.db.prepare(`
       SELECT ${profileColumns}, latest.created_at AS createdAt,
         CASE WHEN length(latest.text) > 120 THEN substr(latest.text, 1, 120) || '…'
-             ELSE latest.text END AS text
+             ELSE latest.text END AS text,
+        (SELECT COUNT(*) FROM messages WHERE sender_id = users.id AND recipient_id = :userId
+          AND id > COALESCE(read_positions.last_id, 0)) AS unreadCount
       FROM users
       LEFT JOIN profiles ON profiles.user_id = users.id
+      LEFT JOIN read_positions ON read_positions.user_id = :userId AND read_positions.peer_id = users.id
       LEFT JOIN messages AS latest ON latest.id = (
         SELECT MAX(id) FROM (
           SELECT MAX(id) AS id FROM messages WHERE sender_id = :userId AND recipient_id = users.id
@@ -462,11 +501,20 @@ export class Store {
       )
       WHERE users.id <> :userId AND (users.disabled = 0 OR latest.id IS NOT NULL)
       ORDER BY users.username
-    `).all({ userId }) as unknown as (UserProfile & { text: string | null; createdAt: number | null })[];
+    `).all({ userId }) as unknown as (UserProfile & { text: string | null; createdAt: number | null; unreadCount: number })[];
     return rows.map(({ text, createdAt, ...profile }) => ({
       ...profile,
       lastMessage: text !== null && createdAt !== null ? { text, createdAt } : null,
     }));
+  }
+
+  markRead(userId: string, peerId: string, lastId: number) {
+    return this.db.prepare(`
+      INSERT INTO read_positions(user_id, peer_id, last_id)
+      SELECT ?, ?, id FROM messages WHERE id = ? AND sender_id = ? AND recipient_id = ?
+      ON CONFLICT(user_id, peer_id) DO UPDATE SET last_id = excluded.last_id
+      WHERE excluded.last_id > read_positions.last_id
+    `).run(userId, peerId, lastId, peerId, userId).changes === 1;
   }
 
   hasUser(userId: string): boolean {

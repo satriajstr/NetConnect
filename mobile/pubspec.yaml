@@ -1,5 +1,5 @@
 name: netconnect
-description: "Komunikasi lokal untuk Android dan iPhone."
+description: "Local network communication for Android and iPhone."
 publish_to: 'none'
 version: 0.5.0+6
 
@@ -24,3 +24,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/netconnect.png

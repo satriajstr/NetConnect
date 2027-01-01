@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,27 +12,42 @@
 <body>
   <header class="topbar">
     <a class="brand" href="/"><img src="/assets/netconnect.png" alt="" width="40" height="40">NetConnect</a>
-    <nav hidden id="navigation" aria-label="Navigasi utama">
-      <a href="/chat">Chat</a><a id="admin-link" href="/admin" hidden>Admin</a>
-      <button type="button" id="account-button" class="quiet">Akun</button>
-      <button type="button" id="logout" class="quiet">Keluar</button>
+    <nav hidden id="navigation" aria-label="Main navigation">
+      <a href="/chat" data-icon="chat" aria-label="Chat"></a><a id="admin-link" href="/admin" data-icon="dashboard" aria-label="Admin workspace" hidden></a>
+      <button type="button" id="account-button" class="quiet" data-icon="settings" aria-label="Account settings" aria-haspopup="dialog" aria-controls="account-dialog" aria-expanded="false"></button>
     </nav>
   </header>
   <p id="notice" class="notice" role="status" hidden></p>
-  <main id="app" aria-busy="true"><p>Memuat NetConnect…</p></main>
-  <dialog id="account-dialog">
-    <form method="dialog" class="toolbar"><h2>Kontak pemulihan</h2><button class="quiet">Tutup</button></form>
-    <p id="contact-status" class="muted"></p>
-    <form id="verify-request" class="fields">
-      <label>Email atau nomor HP<input name="contact" autocomplete="off" required maxlength="254"></label>
-      <label>Kata sandi saat ini<input name="password" type="password" autocomplete="current-password" required></label>
-      <button>Minta kode verifikasi</button>
-    </form>
-    <form id="verify-code" class="fields">
-      <label>Kode verifikasi<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" required></label>
-      <button>Verifikasi kontak</button>
-    </form>
-    <output id="contact-result" role="status"></output>
+  <main id="app" aria-busy="true"><p>Loading NetConnect…</p></main>
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <form method="dialog" class="toolbar"><h2 id="account-title">Account settings</h2><button class="quiet" data-icon="x" aria-label="Close"></button></form>
+    <div class="account-identity"><span id="account-avatar" aria-hidden="true"></span><div><strong id="account-name"></strong><p id="account-username" class="muted"></p></div></div>
+    <div class="account-actions">
+      <button type="button" id="account-edit" class="quiet" aria-controls="account-editor" aria-expanded="false"><span data-icon="edit" aria-hidden="true"></span>Edit profile</button>
+      <button type="button" id="account-recovery" class="quiet" aria-controls="account-contact" aria-expanded="false"><span data-icon="key" aria-hidden="true"></span>Recovery</button>
+      <button type="button" id="logout" class="quiet"><span data-icon="exit" aria-hidden="true"></span>Sign out</button>
+    </div>
+    <section id="account-editor" hidden>
+      <form id="account-profile" class="fields">
+        <label>Display name<input name="displayName" maxlength="48" autocomplete="nickname"></label>
+        <label>Profile photo<input name="photo" type="file" accept="image/*"></label>
+        <label class="choice"><input name="removePhoto" type="checkbox"> Remove current photo</label>
+        <button data-icon="save" aria-label="Save profile"></button>
+      </form>
+    </section>
+    <section id="account-contact" hidden>
+      <p id="contact-status" class="muted"></p>
+      <form id="verify-request" class="fields">
+        <label>Email or phone number<input name="contact" autocomplete="off" required maxlength="254"></label>
+        <label>Current password<input name="password" type="password" autocomplete="current-password" required></label>
+        <button data-icon="send" aria-label="Request verification code"></button>
+      </form>
+      <form id="verify-code" class="fields">
+        <label>Verification code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" required></label>
+        <button data-icon="check" aria-label="Verify contact"></button>
+      </form>
+    </section>
+    <output id="account-result" role="status" hidden></output>
   </dialog>
   <template id="auth-template">
     <section class="auth card">
@@ -43,36 +58,146 @@
     </section>
   </template>
   <template id="admin-template">
-    <section class="heading"><h1>Dashboard admin</h1><p class="muted">Kelola undangan, anggota, dan jam kerja.</p></section>
+    <div class="admin-shell">
+      <nav class="admin-sidebar card" aria-label="Admin sections">
+        <a href="#overview" data-icon="pulse" aria-label="Server overview and performance"></a>
+        <a href="#configuration" data-icon="server" aria-label="Server configuration"></a>
+        <a href="#access" data-icon="invite" aria-label="Invitations and members"></a>
+        <a href="#hours" data-icon="clock" aria-label="Working hours"></a>
+        <a href="#statistics" data-icon="stats" aria-label="User statistics"></a>
+      </nav>
+      <div class="admin-content">
+    <section class="heading"><h1 id="admin-title">Server overview</h1></section>
+    <section class="server-overview" data-panel="overview" aria-labelledby="server-health-title">
+      <div class="overview-heading">
+        <h2 id="server-health-title">Server status</h2>
+        <div class="health-meta"><p class="muted" id="server-health-updated"></p><span id="server-health-state" class="server-state" data-state="pending">Loading</span></div>
+      </div>
+      <dl class="server-summary">
+        <div class="card metric-card metric-cpu"><dt>CPU host</dt><dd id="metric-cpu">—</dd><dd class="metric-caption" id="metric-cores">Waiting for data</dd></div>
+        <div class="card metric-card metric-ram"><dt>RAM host</dt><dd id="metric-ram">—</dd><dd class="metric-caption" id="metric-ram-detail">Waiting for data</dd></div>
+        <div class="card metric-card metric-connections"><dt>Live connections</dt><dd id="metric-sockets">—</dd><dd class="metric-caption" id="metric-calls">Waiting for data</dd></div>
+        <div class="card metric-card metric-uptime"><dt>Process uptime</dt><dd id="metric-uptime">—</dd><dd class="metric-caption" id="metric-process">Waiting for data</dd></div>
+      </dl>
+      <div class="performance-grid">
+        <section class="card chart-card" aria-labelledby="performance-title">
+          <h2 id="performance-title">Server performance</h2>
+          <div class="chart-meta"><div class="chart-legend"><span class="legend-cpu">CPU</span><span class="legend-ram">RAM</span></div><p id="chart-sample" class="muted" aria-hidden="true"></p></div>
+          <canvas id="performance-chart" role="img" aria-label="Host CPU and RAM usage" aria-describedby="chart-help"></canvas>
+          <p class="muted" id="chart-help">CPU and RAM for the last five seconds. Refreshes every 1.5 seconds.</p>
+        </section>
+        <div class="performance-side">
+          <section class="card server-panel internet-card" aria-labelledby="network-title">
+            <div class="toolbar"><h2 id="network-title">Server internet</h2><button type="button" id="internet-test" class="quiet" data-icon="gauge" aria-label="Run internet test"></button></div>
+            <dl class="internet-metrics">
+              <div><dt>HTTPS latency</dt><dd id="metric-latency">—</dd></div>
+              <div class="throughput download"><dt>Download</dt><dd id="metric-download">—</dd><dd class="bar-slot"><meter id="download-bar" value="0" max="1" aria-hidden="true"></meter></dd></div>
+              <div class="throughput upload"><dt>Upload</dt><dd id="metric-upload">—</dd><dd class="bar-slot"><meter id="upload-bar" value="0" max="1" aria-hidden="true"></meter></dd></div>
+            </dl>
+            <p class="muted" id="internet-updated" role="status">No test yet.</p>
+            <p class="muted" id="internet-caption">Estimate from the server PC to Cloudflare.</p>
+          </section>
+          <section class="card diagnostics-card" aria-labelledby="diagnostics-title">
+            <h2 id="diagnostics-title">Server diagnostics</h2>
+            <dl class="server-latencies">
+              <div><dt>Database latency</dt><dd id="metric-db">—</dd></div>
+              <div><dt>Event loop p95</dt><dd id="metric-loop">—</dd></div>
+            </dl>
+          </section>
+        </div>
+      </div>
+    </section>
     <div class="admin-grid">
-      <section class="card">
-        <div class="toolbar"><h2>Undangan</h2><button id="invite-create" type="button">Buat kode</button></div>
-        <div id="invite-secret" hidden class="secret"><label>Kode undangan<input readonly></label><button type="button" class="quiet" id="invite-copy">Salin kode</button><p class="muted">Kode ditampilkan sekali dan berlaku 24 jam.</p></div>
+      <section class="card server-panel" data-panel="configuration" aria-labelledby="listener-title" hidden>
+        <h2 id="listener-title">Server configuration</h2>
+        <p class="muted">Current address <strong id="server-address">—</strong></p>
+        <form id="server-port" class="fields">
+          <label>HTTPS port<input name="port" type="number" inputmode="numeric" min="1024" max="65535" required></label>
+          <button data-icon="save" aria-label="Save port" disabled></button>
+        </form>
+        <p class="muted" id="server-port-note">Changes apply after a server restart. Update the address in the browser and mobile app.</p>
+        <output id="server-port-result" role="status" hidden></output>
+      </section>
+      <section class="card" data-panel="access" hidden>
+        <div class="toolbar"><h2>Invitations</h2><button id="invite-create" type="button" data-icon="add" aria-label="Create invitation"></button></div>
+        <div id="invite-secret" hidden class="secret"><label>Invitation code<input readonly></label><button type="button" class="quiet" id="invite-copy" data-icon="copy" aria-label="Copy invitation code"></button><p class="muted">The code is shown once and expires in 24 hours.</p></div>
         <ul id="invites" class="rows"></ul>
       </section>
-      <section class="card">
-        <h2>Jam kerja</h2>
+      <section class="card" data-panel="hours" hidden>
+        <h2>Working hours</h2>
         <form id="hours" class="fields">
-          <label class="choice"><input type="checkbox" name="enabled"> Terapkan aturan jam kerja</label>
-          <label>Zona waktu<select name="timezone"><option value="Asia/Jakarta">WIB</option><option value="Asia/Makassar">WITA</option><option value="Asia/Jayapura">WIT</option></select></label>
-          <fieldset><legend>Hari kerja</legend><div class="days"></div></fieldset>
-          <div class="time-fields"><label>Masuk<input type="time" name="start" required></label><label>Pulang<input type="time" name="end" required></label></div>
-          <button>Simpan jadwal</button>
+          <label class="choice"><input type="checkbox" name="enabled"> Enforce working hours</label>
+          <label>Time zone<select name="timezone"><option value="Asia/Jakarta">Western Indonesia (UTC+7)</option><option value="Asia/Makassar">Central Indonesia (UTC+8)</option><option value="Asia/Jayapura">Eastern Indonesia (UTC+9)</option></select></label>
+          <fieldset><legend>Working days</legend><div class="days"></div></fieldset>
+          <div class="time-fields"><label>Start<input type="time" name="start" required></label><label>End<input type="time" name="end" required></label></div>
+          <button data-icon="save" aria-label="Save working hours"></button>
         </form>
       </section>
-      <section class="card members"><h2>Anggota</h2><ul id="members" class="rows"></ul><div id="member-secret" class="secret" hidden><label>Kode pemulihan<input readonly></label><p class="muted">Berikan langsung kepada anggota. Kode berlaku 10 menit.</p></div></section>
+      <section class="card members" data-panel="access" hidden><h2>Members</h2><ul id="members" class="rows"></ul><div id="member-secret" class="secret" hidden><label>Recovery code<input readonly></label><p class="muted">Share directly with the member. Expires in 10 minutes.</p></div></section>
+      <section class="card" data-panel="statistics" hidden>
+        <dl class="server-summary user-summary">
+          <div class="card metric-card metric-cpu"><dt>Total accounts</dt><dd data-user-stat="total">—</dd></div>
+          <div class="card metric-card metric-ram"><dt>Administrators</dt><dd data-user-stat="admins">—</dd></div>
+          <div class="card metric-card metric-connections"><dt>Online users</dt><dd data-user-stat="online">—</dd></div>
+          <div class="card metric-card metric-uptime"><dt>Active accounts</dt><dd data-user-stat="active">—</dd></div>
+          <div class="card metric-card"><dt>Disabled accounts</dt><dd data-user-stat="disabled">—</dd></div>
+        </dl>
+        <p class="muted" id="statistics-state" role="status"></p>
+      </section>
+    </div>
+      </div>
     </div>
   </template>
   <template id="chat-template">
     <div class="chat-grid">
-      <aside class="card contacts"><h1>Chat</h1><ul id="peers" class="rows"></ul></aside>
+      <aside class="contacts"><div class="toolbar contact-heading"><h1>Chats</h1><button type="button" id="group-invite" class="quiet" data-icon="people" aria-label="Start a group call" disabled></button></div><label class="chat-search"><span class="sr-only">Search contacts</span><input type="search" id="peer-search" placeholder="Search contacts"></label><ul id="peers" class="rows"></ul></aside>
       <section class="card thread" id="thread">
-        <div class="toolbar"><h2 id="peer-title">Pilih kontak</h2><button type="button" id="older" class="quiet" hidden>Pesan sebelumnya</button></div>
+        <div class="toolbar chat-heading">
+          <div class="peer-identity"><button type="button" class="quiet chat-back" id="chat-back" data-icon="back" aria-label="Back to contacts" hidden></button><span id="peer-avatar" hidden></span><h2 id="peer-title">Select a conversation</h2></div>
+          <div id="call-actions" class="row-actions" hidden>
+            <button type="button" id="voice-call" class="quiet" data-icon="phone" aria-label="Voice call" disabled></button>
+            <button type="button" id="video-call" class="quiet" data-icon="video" aria-label="Video call" disabled></button>
+          </div>
+        </div>
+        <p id="call-hint" class="muted" hidden></p>
+        <p id="call-feedback" class="notice" role="status" hidden></p>
+        <button type="button" id="older" class="quiet" data-icon="up" aria-label="Load older messages" hidden></button>
         <ol id="messages" class="messages" aria-live="polite"></ol>
         <ul id="scheduled" class="rows"></ul>
-        <form id="composer" hidden><label class="sr-only" for="message">Pesan</label><textarea id="message" rows="2" maxlength="2000" placeholder="Tulis pesan" required></textarea><button>Kirim</button><button type="button" id="schedule" class="quiet" hidden>Kirim saat jam kerja</button></form>
+        <form id="composer" hidden><label class="sr-only" for="message">Message</label><textarea id="message" rows="1" maxlength="2000" placeholder="Write a message" required></textarea><button data-icon="send" aria-label="Send message"></button><button type="button" id="schedule" class="quiet" data-icon="clock" aria-label="Send at the next working hours" hidden></button></form>
       </section>
     </div>
+    <dialog id="call-dialog" aria-labelledby="call-title" aria-describedby="call-state">
+      <div class="call-heading"><h2 id="call-title"></h2><p id="call-peer"></p><p class="muted" id="call-state" role="status"></p></div>
+      <div id="call-media" class="call-media" hidden>
+        <video id="call-remote-video" autoplay muted playsinline aria-label="Remote video"></video>
+        <video id="call-local-video" autoplay muted playsinline aria-label="Your camera preview" hidden></video>
+      </div>
+      <audio id="call-remote-audio" autoplay></audio>
+      <div class="call-controls">
+        <button id="call-play" type="button" class="quiet" data-icon="volume" aria-label="Play audio" hidden></button>
+        <button id="call-mute" type="button" class="quiet" data-icon="mic" aria-label="Mute microphone" aria-pressed="false" hidden></button>
+        <button id="call-camera" type="button" class="quiet" data-icon="video" aria-label="Turn camera off" aria-pressed="false" hidden></button>
+        <button id="call-accept" type="button" data-icon="phone" aria-label="Accept call" hidden></button>
+        <button id="call-end" type="button" class="danger" data-icon="hangup" aria-label="End call"></button>
+      </div>
+    </dialog>
+    <dialog id="group-picker" aria-labelledby="group-picker-title">
+      <form method="dialog" class="toolbar"><h2 id="group-picker-title">Start a group call</h2><button class="quiet" data-icon="x" aria-label="Close"></button></form>
+      <form id="group-form" class="fields">
+        <p class="muted">Choose two or three contacts.</p>
+        <div id="group-contacts" class="fields"></div><p id="group-picker-error" role="status"></p>
+        <div class="row-actions"><button value="voice" data-icon="phone" aria-label="Start group voice call"></button><button value="video" data-icon="video" aria-label="Start group video call"></button></div>
+      </form>
+    </dialog>
+    <dialog id="group-room" aria-labelledby="group-title">
+      <h2 id="group-title"></h2><p id="group-state" class="muted" role="status"></p>
+      <div id="group-media" class="group-media"></div>
+      <div class="call-controls">
+        <button type="button" data-icon="phone" aria-label="Accept group call" hidden></button><button type="button" class="quiet" data-icon="mic" aria-label="Mute microphone" hidden></button>
+        <button type="button" class="quiet" data-icon="video" aria-label="Turn camera off" hidden></button><button type="button" class="danger" data-icon="hangup" aria-label="Leave group call"></button>
+      </div>
+    </dialog>
   </template>
 </body>
 </html>

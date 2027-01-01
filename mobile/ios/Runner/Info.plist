@@ -27,13 +27,13 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>NetConnect memakai jaringan lokal untuk terhubung ke server dan perangkat lain.</string>
+	<string>NetConnect uses the local network to connect to your server and other devices.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>NetConnect memakai kamera untuk mengirim video saat panggilan video.</string>
+	<string>NetConnect uses your camera to send video during calls.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>NetConnect memakai foto yang kamu pilih untuk foto profil.</string>
+	<string>NetConnect uses the photo you choose as your profile picture.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>NetConnect memakai mikrofon untuk mengirim suara saat panggilan.</string>
+	<string>NetConnect uses your microphone to send audio during calls.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
