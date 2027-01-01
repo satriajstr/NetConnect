@@ -2,7 +2,7 @@
 
 NetConnect adalah aplikasi komunikasi LAN untuk Android dan iPhone. Versi saat ini menyediakan akun lokal, login, penyimpanan sesi, chat teks, serta panggilan suara dan video 1-to-1. Panggilan menampilkan status koneksi media dan durasi. Panel metrik kualitas panggilan dijadwalkan pada tahap berikutnya.
 
-## Backend LAN di Windows
+## Setup server dan admin di Windows
 
 Gunakan Node.js 24.7 atau lebih baru di seri 24, Flutter 3.50.0, Android SDK, dan OpenSSL. Perintah sertifikat otomatis mencoba OpenSSL dari Git for Windows jika tersedia. Jalankan dari root repo dalam PowerShell.
 
@@ -13,15 +13,25 @@ Set-Location server
 npm ci
 npm run build
 npm run setup:tls -- $lanAddress
-npm run user:add -- android-lan
-npm run user:add -- iphone-lan
 $env:NETCONNECT_HOST = $lanAddress
 npm start
 ```
 
-**Buat akun** di layar login menerima username, kata sandi, dan satu kontak berupa email atau nomor HP. Kontak dipakai untuk masuk di jaringan lokal dan pendaftaran langsung aktif tanpa OTP. Perintah `user:add` tetap dapat dipakai untuk membuat akun uji dengan kata sandi acak. Backend menyimpan akun, profil, sesi, dan pesan di `server/data/netconnect.sqlite`. Database, kunci TLS, dan file lokal di `server/data/` diabaikan Git.
+Pada penyalaan pertama, buka `https://127.0.0.1:3443/setup` dari browser di PC yang menjalankan server. Gunakan kode setup yang tampil di terminal. Setelah admin tersimpan, server menutup setup dan berpindah ke alamat LAN yang dikonfigurasi. Pada penyalaan berikutnya server langsung membuka alamat tersebut. Browser perlu mempercayai CA LAN dalam `server/data/tls/ca.pem`. Pasang hanya sertifikat CA yang berasal dari PC server sendiri dan simpan kunci privatnya di server.
+
+Buka `/admin` lewat web dengan akun admin untuk membuat atau mencabut undangan, mengatur jam kerja, serta mengaktifkan atau menonaktifkan anggota. Kode undangan sekali pakai berlaku 24 jam. Anggota membuka **Gabung dengan kode** di Android, iOS, atau web, lalu memilih username, kata sandi, dan satu kontak berupa email atau nomor HP. Akun yang dinonaktifkan kehilangan sesi aktif. Web menyediakan chat 1-to-1. Panggilan suara dan video tersedia di aplikasi Android dan iOS.
+
+Di luar jam kerja, pengiriman langsung dan panggilan baru dijeda. Anggota bisa menyimpan pesan untuk jam kerja berikutnya atau membatalkannya sebelum dikirim. Zona waktu yang tersedia adalah WIB, WITA, dan WIT dengan satu rentang jam mulai dan berakhir pada hari yang sama.
+
+Backend menyimpan akun, profil, sesi, pesan, dan jadwal di `server/data/netconnect.sqlite`. Database, kunci TLS, serta file lokal di `server/data/` diabaikan Git.
 
 Alamat backend adalah `https://<IPv4-PC>:3443`. Jika PC mendapat IP berbeda, jalankan kembali `setup:tls` untuk IP baru dan restart backend. Skrip mempertahankan CA yang sama, jadi build lama dapat dipakai dengan mengisi alamat baru. Jika firewall menghalangi HP, buka TCP 3443 untuk subnet lokal pada antarmuka yang dipakai. Pilih jaringan yang kedua perangkatnya bisa saling menjangkau.
+
+## Pemulihan kata sandi
+
+Atur pengiriman email dengan `NETCONNECT_SMTP_URL` dan `NETCONNECT_MAIL_FROM`, atau SMS dengan `NETCONNECT_TWILIO_SID`, `NETCONNECT_TWILIO_TOKEN`, serta `NETCONNECT_SMS_FROM`. Setelah pengirim tersedia, pengguna memverifikasi kontak dari menu akun web atau **Kontak pemulihan** di profil aplikasi. OTP dikirim ke kontak terverifikasi saat pengguna memilih **Lupa kata sandi**.
+
+Saat pengiriman OTP belum tersedia, admin membuat kode pemulihan anggota dari dashboard. Untuk admin, jalankan `npm run admin:recover -- <username>` di PC server dengan database yang sama. Kode lokal berlaku 10 menit dan dimasukkan di **Lupa kata sandi**. Penggantian kata sandi mencabut sesi lama.
 
 ## APK Android
 
@@ -61,6 +71,6 @@ TestFlight memungkinkan iPhone menerima build dari jaringan lain. Akses backend 
 
 ## Verifikasi
 
-- `server/` — `npm ci` dan `npm test` menguji autentikasi HTTPS/WSS, chat dua arah, pemulihan pesan, dan alur signaling panggilan, termasuk isolasi peserta dan putus koneksi.
+- `server/` — `npm ci` dan `npm test` menguji autentikasi HTTPS/WSS, pemisahan akses admin dan anggota, undangan sekali pakai, pencabutan sesi, pemulihan kata sandi, penjadwalan pesan, dan signaling panggilan.
 - `mobile/` — `flutter pub get --enforce-lockfile`, `flutter analyze`, dan `flutter test` memeriksa kode dan validasi URL HTTPS.
 - Uji fondasi pada satu Android dan satu iPhone fisik mencakup instalasi, login, koneksi WSS, putus-sambung Wi-Fi, dan logout. Setelah itu, pengujian rilis mencakup inisiasi panggilan dari kedua OS serta media dua arah.

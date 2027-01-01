@@ -10,9 +10,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { io } from 'socket.io-client';
 import { createNetConnect } from '../dist/server.js';
-import { Store } from '../dist/store.js';
+import { Store, tokenDigest } from '../dist/store.js';
 
-async function startServer(t) {
+async function startServer(t, config) {
   const root = mkdtempSync(join(tmpdir(), 'netconnect-integration-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   execFileSync(process.execPath, [
@@ -20,10 +20,11 @@ async function startServer(t) {
   ], { cwd: root });
   const tls = (name) => readFileSync(join(root, 'data', 'tls', name));
   const store = new Store(':memory:');
-  const { https, io: server } = createNetConnect(store, {
+  const { https, io: server, flushScheduled, stopScheduler } = createNetConnect(store, {
     cert: tls('server.pem'), key: tls('server-key.pem'),
-  });
+  }, config);
   t.after(async () => {
+    stopScheduler();
     await server.close();
     store.close();
   });
@@ -32,7 +33,7 @@ async function startServer(t) {
   const origin = `https://127.0.0.1:${https.address().port}`;
   const ca = tls('ca.pem');
 
-  function call(method, path, { data, token } = {}) {
+  function call(method, path, { data, token, browser, cookie, externalOrigin } = {}) {
     return new Promise((resolve, reject) => {
       const body = data && JSON.stringify(data);
       const headers = {};
@@ -41,11 +42,15 @@ async function startServer(t) {
         headers['Content-Length'] = Buffer.byteLength(body);
       }
       if (token) headers.Authorization = `Bearer ${token}`;
+      if (browser) headers['X-NetConnect-Client'] = 'web';
+      if (browser || cookie || externalOrigin) headers.Origin = externalOrigin ?? origin;
+      if (cookie) headers.Cookie = cookie;
       const req = request(new URL(path, origin), { method, headers, ca }, (res) => {
         let text = '';
         res.setEncoding('utf8');
         res.on('data', (chunk) => { text += chunk; });
-        res.on('end', () => resolve({ status: res.statusCode, data: text ? JSON.parse(text) : null }));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers,
+          data: text && res.headers['content-type']?.includes('application/json') ? JSON.parse(text) : text || null }));
       });
       req.on('error', reject);
       req.end(body);
@@ -58,7 +63,7 @@ async function startServer(t) {
     return socket;
   }
 
-  return { store, call, client };
+  return { store, call, client, flushScheduled };
 }
 
 test('LAN chat delivers, deduplicates and restores messages for authenticated participants', { timeout: 20_000 }, async (t) => {
@@ -189,7 +194,7 @@ test('call signaling routes only between the selected devices and releases a dis
 
   const incoming = receive(iphone);
   assert.deepEqual(await invite(android, iphone, id, 'video'), ok);
-  assert.deepEqual(await incoming, { id, type: 'incoming', mode: 'video', peer: { ...android.user, displayName: null, avatarId: null } });
+  assert.deepEqual(await incoming, { id, type: 'incoming', mode: 'video', peer: { id: android.user.id, username: android.user.username, displayName: null, avatarId: null } });
   assert.deepEqual(await invite(other, iphone, id, 'voice'), { ok: false, code: 'BUSY' });
   assert.deepEqual(await command(other, id, 'end'), { ok: false, code: 'STALE' });
   assert.deepEqual(await command(android, id, 'offer', { sdp: 'v=0\r\n' }), { ok: false, code: 'INVALID_STATE' });
@@ -222,21 +227,49 @@ test('call signaling routes only between the selected devices and releases a dis
   const reverseId = randomBytes(16).toString('base64url');
   const reverseInvite = receive(android);
   assert.deepEqual(await invite(iphone, android, reverseId, 'voice'), ok);
-  assert.deepEqual(await reverseInvite, { id: reverseId, type: 'incoming', mode: 'voice', peer: { ...iphone.user, displayName: null, avatarId: null } });
+  assert.deepEqual(await reverseInvite, { id: reverseId, type: 'incoming', mode: 'voice', peer: { id: iphone.user.id, username: iphone.user.username, displayName: null, avatarId: null } });
   const declined = receive(iphone);
   assert.deepEqual(await command(android, reverseId, 'end'), ok);
   assert.deepEqual(await declined, { id: reverseId, type: 'ended', reason: 'declined' });
 });
 
 test('LAN registration accepts one private contact and profiles can be edited only by their owner', { timeout: 20_000 }, async (t) => {
-  const { call, client } = await startServer(t);
+  const setupCode = randomBytes(32).toString('base64url');
+  const { call, client } = await startServer(t, { bootstrap: {
+    digest: tokenDigest(setupCode), lanOrigin: 'https://192.168.1.21:3443', completed() {},
+  } });
   const password = 'test-password-for-fixture-only';
-  const register = (username, contact) => call('POST', '/api/v1/register', { data: { username, contact, password } });
   const signIn = (login) => call('POST', '/api/v1/session', { data: { login, password } });
-  const email = await register('android-lan', 'Android@Example.test');
+  const admin = { username: 'admin-lan', contact: 'admin@example.test', password, code: setupCode };
+  assert.equal((await call('GET', '/setup')).status, 200);
+  assert.equal((await call('GET', '/api/v1/health')).data.setupRequired, true);
+  assert.equal((await signIn(admin.username)).status, 503);
+  const setupRace = await Promise.all([call('POST', '/api/v1/setup', { data: admin }), call('POST', '/api/v1/setup', { data: admin })]);
+  assert.equal(setupRace.filter(result => result.status === 201).length, 1);
+  assert.equal((await call('GET', '/setup')).status, 404);
+  const auth = await call('POST', '/api/v1/session', { browser: true, data: { login: admin.username, password } });
+  assert.equal(auth.data.user.role, 'admin');
+  assert.equal(auth.data.token, undefined);
+  const cookie = auth.headers['set-cookie'][0].split(';')[0];
+  assert.match(auth.headers['set-cookie'][0], /HttpOnly/);
+  assert.match(auth.headers['set-cookie'][0], /Secure/);
+  assert.match(auth.headers['set-cookie'][0], /SameSite=Strict/);
+  assert.equal((await call('GET', '/admin', { cookie })).status, 200);
+  assert.equal((await call('POST', '/api/v1/admin/invites', { cookie, externalOrigin: 'https://invalid.example' })).status, 403);
+  const invite = async () => (await call('POST', '/api/v1/admin/invites', { cookie })).data.invite;
+  const register = async (username, contact, code) => call('POST', '/api/v1/register', {
+    data: { username, contact, password, inviteCode: code ?? (await invite()).code, role: 'admin' },
+  });
+  assert.equal((await call('POST', '/api/v1/register', { data: { username: 'android-lan', contact: 'android@example.test', password } })).status, 403);
+  const firstInvite = await invite();
+  const email = await register('android-lan', 'Android@Example.test', firstInvite.code);
+  assert.equal((await register('second-attempt', 'second@example.test', firstInvite.code)).status, 403);
   const phone = await register('iphone-lan', '0812 3456 7890');
   assert.equal(email.status, 201);
   assert.equal(phone.status, 201);
+  assert.equal(phone.data.user.role, 'member');
+  assert.equal((await call('GET', '/api/v1/admin/members', { token: phone.data.token })).status, 403);
+  assert.equal((await call('POST', '/api/v1/admin/invites', { token: phone.data.token })).status, 403);
   assert.equal((await register('taken', 'android@example.test')).status, 409);
   assert.equal((await register('phone-taken', '+6281234567890')).status, 409);
   assert.equal((await register('invalid', ['a@example.test', '+6281234567890'])).status, 400);
@@ -263,7 +296,9 @@ test('LAN registration accepts one private contact and profiles can be edited on
   assert.equal(profile.displayName, 'Android LAN');
   assert.deepEqual((await changed)[0], { userId: email.data.user.id });
   assert.deepEqual((await call('GET', profilePath, first)).data.profile, profile);
-  assert.deepEqual((await call('GET', '/api/v1/chat/peers', second)).data.peers, [{ ...profile, lastMessage: null }]);
+  const peers = (await call('GET', '/api/v1/chat/peers', second)).data.peers;
+  assert.deepEqual(peers.find(peer => peer.id === profile.id), { ...profile, lastMessage: null });
+  assert.ok(peers.every(peer => peer.role === undefined && peer.contact === undefined));
 
   const avatarPath = `${profilePath}/avatars/${profile.id}/${profile.avatarId}`;
   assert.equal((await call('GET', avatarPath)).status, 401);
@@ -275,4 +310,71 @@ test('LAN registration accepts one private contact and profiles can be edited on
   const cleared = await call('PATCH', profilePath, { ...first, data: { displayName: null, avatar: null } });
   assert.equal(cleared.data.profile.avatarId, null);
   assert.equal((await call('GET', avatarPath, second)).status, 404);
+});
+
+test('work hours schedule messages and reset or deactivation revokes existing access', { timeout: 20_000 }, async (t) => {
+  let time = Date.parse('2027-01-04T00:30:00Z');
+  const delivered = [];
+  const { store, call, client, flushScheduled } = await startServer(t, {
+    now: () => time, delivery: { available: () => true, async send(contact, code) { delivered.push({ contact, code }); } },
+  });
+  const password = 'test-password-for-fixture-only';
+  const owner = await store.addUser('owner-lan', password, 'owner@example.test', { kind: 'setup' });
+  const member = await store.addUser('member-lan', password, 'member@example.test');
+  const admin = store.createSession(owner);
+  const session = store.createSession(member);
+  const authenticated = { token: session.token };
+  const manage = { token: admin.token };
+  const hours = { enabled: true, timezone: 'Asia/Jakarta', days: [1], start: '08:00', end: '17:00' };
+  assert.equal((await call('PUT', '/api/v1/admin/hours', { ...authenticated, data: hours })).status, 403);
+  assert.equal((await call('PUT', '/api/v1/admin/hours', { ...manage, data: hours })).status, 200);
+  const base = `/api/v1/chat/with/${owner.id}`;
+  const message = { clientId: randomBytes(16).toString('base64url'), text: 'Tes jadwal' };
+  assert.equal((await call('POST', `${base}/messages`, { ...authenticated, data: message })).data.code, 'OFFICE_CLOSED');
+  const queued = await call('POST', `${base}/messages`, { ...authenticated, data: { ...message, schedule: true } });
+  assert.equal(queued.status, 202);
+  assert.equal(queued.data.scheduled.dueAt, Date.parse('2027-01-04T01:00:00Z'));
+  const cancelId = randomBytes(16).toString('base64url');
+  assert.equal((await call('POST', `${base}/messages`, { ...authenticated, data: { ...message, clientId: cancelId, schedule: true } })).status, 202);
+  assert.equal((await call('DELETE', `${base}/scheduled/${cancelId}`, authenticated)).status, 204);
+  assert.deepEqual((await call('GET', `/api/v1/chat/with/${member.id}/scheduled`, manage)).data.items, []);
+  flushScheduled();
+  assert.equal((await call('GET', `${base}/messages`, authenticated)).data.messages.length, 0);
+  time = queued.data.scheduled.dueAt;
+  flushScheduled();
+  flushScheduled();
+  assert.equal((await call('GET', `${base}/messages`, authenticated)).data.messages.length, 1);
+  assert.deepEqual((await call('GET', `${base}/scheduled`, authenticated)).data.items, []);
+
+  const recovery = '/api/v1/recovery';
+  const login = 'member-lan';
+  await call('POST', `${recovery}/request`, { data: { login } });
+  assert.equal(delivered.length, 0);
+  assert.equal((await call('POST', '/api/v1/contact/verify/request', {
+    ...authenticated, data: { contact: 'member@example.test', password },
+  })).status, 202);
+  assert.equal((await call('POST', '/api/v1/contact/verify', { ...authenticated, data: { code: delivered.at(-1).code } })).status, 204);
+  assert.equal((await call('POST', `${recovery}/request`, { data: { login } })).status, 202);
+  const socket = client(session.token);
+  const connected = once(socket, 'connect');
+  socket.connect();
+  await connected;
+  const disconnected = once(socket, 'disconnect');
+  const code = delivered.at(-1).code;
+  const newPassword = 'changed-after-otp-2027';
+  const reset = () => call('POST', `${recovery}/reset`, { data: { login, code, password: newPassword } });
+  assert.equal((await reset()).status, 204);
+  await disconnected;
+  assert.equal((await reset()).status, 400);
+  assert.equal((await call('GET', '/api/v1/session', authenticated)).status, 401);
+  const wrong = await call('POST', '/api/v1/session', { data: { login, password } });
+  const missing = await call('POST', '/api/v1/session', { data: { login: 'absent-lan', password } });
+  assert.equal(wrong.status, 401);
+  assert.deepEqual(wrong.data, missing.data);
+  const signedIn = await call('POST', '/api/v1/session', { data: { login, password: newPassword } });
+  assert.equal(signedIn.status, 200);
+  assert.equal((await call('PATCH', `/api/v1/admin/members/${owner.id}`, { ...manage, data: { disabled: true } })).status, 404);
+  assert.equal((await call('PATCH', `/api/v1/admin/members/${member.id}`, { ...manage, data: { disabled: true } })).status, 204);
+  assert.equal((await call('GET', '/api/v1/session', { token: signedIn.data.token })).status, 401);
+  assert.equal((await call('POST', '/api/v1/session', { data: { login, password: newPassword } })).status, 401);
 });

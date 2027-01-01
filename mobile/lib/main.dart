@@ -10,6 +10,7 @@ import 'netconnect_theme.dart';
 import 'network_status.dart';
 import 'profile_avatar.dart';
 import 'profile_page.dart';
+import 'recovery_dialog.dart';
 import 'session.dart';
 
 void main() {
@@ -121,6 +122,7 @@ class _SignInPageState extends State<SignInPage> {
   final username = TextEditingController();
   final login = TextEditingController();
   final contact = TextEditingController();
+  final inviteCode = TextEditingController();
   final password = TextEditingController();
   bool hidePassword = true;
   bool registering = false;
@@ -131,6 +133,7 @@ class _SignInPageState extends State<SignInPage> {
     username.dispose();
     login.dispose();
     contact.dispose();
+    inviteCode.dispose();
     password.dispose();
     super.dispose();
   }
@@ -145,6 +148,7 @@ class _SignInPageState extends State<SignInPage> {
               username.text.trim(),
               contact.text.trim(),
               password.text,
+              inviteCode.text.trim(),
             )
           : widget.session.signIn(
               server.text,
@@ -201,7 +205,7 @@ class _SignInPageState extends State<SignInPage> {
                       ),
                       const SizedBox(height: 18),
                       Text(
-                        registering ? 'Daftar akun' : 'NetConnect',
+                        registering ? 'Gabung dengan undangan' : 'NetConnect',
                         style: theme.textTheme.headlineLarge?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -209,7 +213,7 @@ class _SignInPageState extends State<SignInPage> {
                       const SizedBox(height: 8),
                       Text(
                         registering
-                            ? 'Pilih email atau nomor HP untuk akun LAN.'
+                            ? 'Gunakan kode dari admin server NetConnect.'
                             : 'Masuk ke server NetConnect.',
                       ),
                       const SizedBox(height: 32),
@@ -258,6 +262,19 @@ class _SignInPageState extends State<SignInPage> {
                         },
                       ),
                       if (registering) ...[
+                        const SizedBox(height: 14),
+                        TextFormField(
+                          controller: inviteCode,
+                          enabled: !busy,
+                          autocorrect: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Kode undangan',
+                          ),
+                          validator: (value) =>
+                              (value ?? '').trim().length == 43
+                              ? null
+                              : 'Masukkan kode undangan dari admin.',
+                        ),
                         const SizedBox(height: 14),
                         TextFormField(
                           controller: contact,
@@ -322,7 +339,7 @@ class _SignInPageState extends State<SignInPage> {
                           busy
                               ? 'Menghubungkan…'
                               : registering
-                              ? 'Daftar'
+                              ? 'Gabung'
                               : 'Masuk',
                         ),
                       ),
@@ -330,9 +347,23 @@ class _SignInPageState extends State<SignInPage> {
                       TextButton(
                         onPressed: busy ? null : _switchMode,
                         child: Text(
-                          registering ? 'Sudah punya akun? Masuk' : 'Buat akun',
+                          registering
+                              ? 'Sudah punya akun? Masuk'
+                              : 'Gabung dengan kode',
                         ),
                       ),
+                      if (!registering)
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => showRecovery(
+                                  context,
+                                  widget.session,
+                                  address: server.text,
+                                  login: login.text,
+                                ),
+                          child: const Text('Lupa kata sandi?'),
+                        ),
                     ],
                   ),
                 ),

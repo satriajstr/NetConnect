@@ -80,6 +80,16 @@ class ChatMessage {
   );
 }
 
+class ScheduledMessage {
+  const ScheduledMessage(this.clientId, this.text);
+
+  final String clientId;
+  final String text;
+
+  factory ScheduledMessage.fromJson(Map<String, dynamic> json) =>
+      ScheduledMessage(json['clientId'] as String, json['text'] as String);
+}
+
 class MessagePage {
   const MessagePage(this.messages, {required this.hasMore});
 

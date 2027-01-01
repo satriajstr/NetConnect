@@ -12,7 +12,7 @@ type Call = {
 };
 type Reply = (result: { ok: true } | { ok: false; code: string }) => void;
 
-export function createCallSignaling(io: Server, profileForUser: (id: string) => UserProfile | undefined) {
+export function createCallSignaling(io: Server, profileForUser: (id: string) => UserProfile | undefined, callsOpen: () => boolean) {
   const active = new Map<string, Call>();
 
   function end(call: Call, reason: string, except?: Socket) {
@@ -44,6 +44,7 @@ export function createCallSignaling(io: Server, profileForUser: (id: string) => 
       if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{22}$/.test(id)) return fail('INVALID');
 
       if (type === 'invite') {
+        if (!callsOpen()) return fail('OFFICE_CLOSED');
         if (typeof peerId !== 'string' || peerId.length > 36 || peerId === user.id ||
             (mode !== 'voice' && mode !== 'video')) return fail('INVALID');
         const now = Date.now();

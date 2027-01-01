@@ -29,6 +29,7 @@ class ChatPage extends StatefulWidget {
 
 class _ChatPageState extends State<ChatPage> {
   final _messages = <int, ChatMessage>{};
+  List<ScheduledMessage> _scheduled = [];
   final _draft = TextEditingController();
   late final StreamSubscription<String> _changes;
   late final AppLifecycleListener _lifecycle;
@@ -39,6 +40,7 @@ class _ChatPageState extends State<ChatPage> {
   bool _syncRequested = false;
   bool _loadingOlder = false;
   bool _sending = false;
+  bool _offerSchedule = false;
   ({String id, String text})? _pending;
   String? _historyError;
   String? _sendError;
@@ -87,10 +89,17 @@ class _ChatPageState extends State<ChatPage> {
           if (!firstPage && page.hasMore) _syncRequested = true;
         });
       }
+      if (mounted && _connected) {
+        final scheduled = await _session.listScheduled(widget.peer);
+        if (mounted) setState(() => _scheduled = scheduled);
+      }
     } on SessionApiException catch (error) {
       if (mounted) setState(() => _historyError = error.message);
     } finally {
       if (mounted) setState(() => _syncing = false);
+      if (mounted && _connected && _syncRequested && _historyError == null) {
+        unawaited(_sync());
+      }
     }
   }
 
@@ -117,7 +126,7 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  Future<void> _send() async {
+  Future<void> _send({bool schedule = false}) async {
     if (_sending || !_connected) return;
     final text = _draft.text.trim();
     if (text.isEmpty) return;
@@ -143,18 +152,21 @@ class _ChatPageState extends State<ChatPage> {
         widget.peer,
         pending.id,
         pending.text,
+        schedule: schedule,
       );
       if (!mounted) return;
       setState(() {
-        _messages[sent.id] = sent;
+        if (sent != null) _messages[sent.id] = sent;
         _draft.clear();
         _pending = null;
+        _offerSchedule = false;
       });
       unawaited(_sync());
     } on SessionApiException catch (error) {
       if (mounted) {
         setState(() {
           _sendError = error.message;
+          _offerSchedule = error.code == 'OFFICE_CLOSED';
           if (error.status == 400 ||
               error.status == 404 ||
               error.status == 409) {
@@ -164,6 +176,23 @@ class _ChatPageState extends State<ChatPage> {
       }
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _cancelScheduled(ScheduledMessage message) async {
+    try {
+      await _session.cancelScheduled(widget.peer, message.clientId);
+      if (mounted) {
+        setState(
+          () => _scheduled = _scheduled
+              .where((item) => item.clientId != message.clientId)
+              .toList(),
+        );
+      }
+    } on SessionApiException catch (error) {
+      if (mounted) setState(() => _sendError = error.message);
+    } finally {
+      if (mounted) unawaited(_sync());
     }
   }
 
@@ -340,6 +369,39 @@ class _ChatPageState extends State<ChatPage> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Text(error, style: TextStyle(color: colors.error)),
+              ),
+            if (_scheduled.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 126),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: _scheduled.length,
+                  itemBuilder: (context, index) {
+                    final message = _scheduled[index];
+                    return ListTile(
+                      dense: true,
+                      title: Text(
+                        message.text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: const Text('Menunggu jam kerja'),
+                      trailing: TextButton(
+                        onPressed: _connected
+                            ? () => _cancelScheduled(message)
+                            : null,
+                        child: const Text('Batalkan'),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            if (_offerSchedule)
+              TextButton(
+                onPressed: _connected && !_sending
+                    ? () => _send(schedule: true)
+                    : null,
+                child: const Text('Kirim saat jam kerja berikutnya'),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),

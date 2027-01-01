@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NetConnect</title>
+  <link rel="icon" href="/assets/netconnect.png" type="image/png">
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/socket.io/socket.io.js" defer></script>
+  <script src="/assets/app.js" type="module"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><img src="/assets/netconnect.png" alt="" width="40" height="40">NetConnect</a>
+    <nav hidden id="navigation" aria-label="Navigasi utama">
+      <a href="/chat">Chat</a><a id="admin-link" href="/admin" hidden>Admin</a>
+      <button type="button" id="account-button" class="quiet">Akun</button>
+      <button type="button" id="logout" class="quiet">Keluar</button>
+    </nav>
+  </header>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <main id="app" aria-busy="true"><p>Memuat NetConnect…</p></main>
+  <dialog id="account-dialog">
+    <form method="dialog" class="toolbar"><h2>Kontak pemulihan</h2><button class="quiet">Tutup</button></form>
+    <p id="contact-status" class="muted"></p>
+    <form id="verify-request" class="fields">
+      <label>Email atau nomor HP<input name="contact" autocomplete="off" required maxlength="254"></label>
+      <label>Kata sandi saat ini<input name="password" type="password" autocomplete="current-password" required></label>
+      <button>Minta kode verifikasi</button>
+    </form>
+    <form id="verify-code" class="fields">
+      <label>Kode verifikasi<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" required></label>
+      <button>Verifikasi kontak</button>
+    </form>
+    <output id="contact-result" role="status"></output>
+  </dialog>
+  <template id="auth-template">
+    <section class="auth card">
+      <img src="/assets/netconnect.png" alt="" width="64" height="64">
+      <h1></h1><p class="muted" data-intro></p>
+      <form class="fields"></form>
+      <div class="auth-links"></div>
+    </section>
+  </template>
+  <template id="admin-template">
+    <section class="heading"><h1>Dashboard admin</h1><p class="muted">Kelola undangan, anggota, dan jam kerja.</p></section>
+    <div class="admin-grid">
+      <section class="card">
+        <div class="toolbar"><h2>Undangan</h2><button id="invite-create" type="button">Buat kode</button></div>
+        <div id="invite-secret" hidden class="secret"><label>Kode undangan<input readonly></label><button type="button" class="quiet" id="invite-copy">Salin kode</button><p class="muted">Kode ditampilkan sekali dan berlaku 24 jam.</p></div>
+        <ul id="invites" class="rows"></ul>
+      </section>
+      <section class="card">
+        <h2>Jam kerja</h2>
+        <form id="hours" class="fields">
+          <label class="choice"><input type="checkbox" name="enabled"> Terapkan aturan jam kerja</label>
+          <label>Zona waktu<select name="timezone"><option value="Asia/Jakarta">WIB</option><option value="Asia/Makassar">WITA</option><option value="Asia/Jayapura">WIT</option></select></label>
+          <fieldset><legend>Hari kerja</legend><div class="days"></div></fieldset>
+          <div class="time-fields"><label>Masuk<input type="time" name="start" required></label><label>Pulang<input type="time" name="end" required></label></div>
+          <button>Simpan jadwal</button>
+        </form>
+      </section>
+      <section class="card members"><h2>Anggota</h2><ul id="members" class="rows"></ul><div id="member-secret" class="secret" hidden><label>Kode pemulihan<input readonly></label><p class="muted">Berikan langsung kepada anggota. Kode berlaku 10 menit.</p></div></section>
+    </div>
+  </template>
+  <template id="chat-template">
+    <div class="chat-grid">
+      <aside class="card contacts"><h1>Chat</h1><ul id="peers" class="rows"></ul></aside>
+      <section class="card thread" id="thread">
+        <div class="toolbar"><h2 id="peer-title">Pilih kontak</h2><button type="button" id="older" class="quiet" hidden>Pesan sebelumnya</button></div>
+        <ol id="messages" class="messages" aria-live="polite"></ol>
+        <ul id="scheduled" class="rows"></ul>
+        <form id="composer" hidden><label class="sr-only" for="message">Pesan</label><textarea id="message" rows="2" maxlength="2000" placeholder="Tulis pesan" required></textarea><button>Kirim</button><button type="button" id="schedule" class="quiet" hidden>Kirim saat jam kerja</button></form>
+      </section>
+    </div>
+  </template>
+</body>
+</html>

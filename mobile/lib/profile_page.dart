@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'chat_models.dart';
 import 'netconnect_theme.dart';
 import 'profile_avatar.dart';
+import 'recovery_dialog.dart';
 import 'session.dart';
 
 class ProfilePage extends StatefulWidget {
@@ -202,6 +203,12 @@ class _ProfilePageState extends State<ProfilePage> {
                   FilledButton(
                     onPressed: _busy ? null : _save,
                     child: const Text('Simpan profil'),
+                  ),
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => showRecovery(context, widget.session),
+                    child: const Text('Kontak pemulihan'),
                   ),
                 ],
               ),

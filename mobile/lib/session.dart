@@ -103,6 +103,7 @@ class SessionController extends ChangeNotifier {
         'Akun belum bisa dihubungi. Buka NetConnect di perangkat tujuan.',
       'RATE_LIMITED' =>
         'Terlalu banyak percobaan panggilan. Coba lagi sebentar.',
+      'OFFICE_CLOSED' => 'Panggilan baru bisa dimulai saat jam kerja.',
       'STALE' => 'Panggilan sudah berakhir.',
       _ => 'Server tidak dapat memproses panggilan.',
     });
@@ -176,23 +177,55 @@ class SessionController extends ChangeNotifier {
     return MessagePage.fromJson(data);
   }
 
-  Future<ChatMessage> sendMessage(
+  Future<ChatMessage?> sendMessage(
     ChatPeer peer,
     String clientId,
-    String text,
-  ) async {
+    String text, {
+    bool schedule = false,
+  }) async {
     final data = await _requestChat(
       'POST',
       '/with/${Uri.encodeComponent(peer.id)}/messages',
-      body: {'clientId': clientId, 'text': text},
+      body: {
+        'clientId': clientId,
+        'text': text,
+        if (schedule) 'schedule': true,
+      },
     );
-    return ChatMessage.fromJson(data['message'] as Map<String, dynamic>);
+    final message = data['message'];
+    return message is Map<String, dynamic>
+        ? ChatMessage.fromJson(message)
+        : null;
+  }
+
+  Future<List<ScheduledMessage>> listScheduled(ChatPeer peer) async {
+    try {
+      final data = await _requestChat(
+        'GET',
+        '/with/${Uri.encodeComponent(peer.id)}/scheduled',
+      );
+      return (data['items'] as List)
+          .map(
+            (item) => ScheduledMessage.fromJson(item as Map<String, dynamic>),
+          )
+          .toList();
+    } on SessionApiException catch (error) {
+      if (error.status == HttpStatus.notFound) return [];
+      rethrow;
+    }
+  }
+
+  Future<void> cancelScheduled(ChatPeer peer, String id) async {
+    await _requestChat(
+      'DELETE',
+      '/with/${Uri.encodeComponent(peer.id)}/scheduled/${Uri.encodeComponent(id)}',
+    );
   }
 
   Future<Map<String, dynamic>> _requestChat(
     String method,
     String path, {
-    Map<String, String>? body,
+    Map<String, Object?>? body,
     Map<String, String>? query,
   }) => _requestAuthenticated(
     method,
@@ -260,11 +293,73 @@ class SessionController extends ChangeNotifier {
     String username,
     String contact,
     String password,
+    String inviteCode,
   ) => _authenticate(address, '/api/v1/register', {
     'username': username,
     'contact': contact,
     'password': password,
+    'inviteCode': inviteCode,
   });
+
+  Future<String> recover(
+    String address,
+    String login, {
+    String? code,
+    String? password,
+  }) async {
+    final server = parseServer(address);
+    if (server == null) {
+      throw const SessionApiException(
+        'Masukkan alamat server HTTPS yang valid.',
+      );
+    }
+    try {
+      final data = await _network.request(
+        server,
+        'POST',
+        path: code == null
+            ? '/api/v1/recovery/request'
+            : '/api/v1/recovery/reset',
+        body: {'login': login, 'code': ?code, 'password': ?password},
+      );
+      return data['message'] as String? ??
+          'Kata sandi sudah diperbarui. Silakan masuk.';
+    } on SessionApiException {
+      rethrow;
+    } on TlsException {
+      throw const SessionApiException(
+        'Sertifikat server tidak cocok dengan alamat atau CA pada build ini.',
+      );
+    } on Exception {
+      throw const SessionApiException(
+        'Server gagal dihubungi. Periksa jaringan dan alamat server.',
+      );
+    }
+  }
+
+  Future<({String? contact, bool verified})> recoveryContact() async {
+    final data = await _requestAuthenticated('GET', '/api/v1/contact');
+    return (
+      contact: data['contact'] as String?,
+      verified: data['verified'] == true,
+    );
+  }
+
+  Future<void> requestVerification(String contact, String password) async {
+    await _requestAuthenticated(
+      'POST',
+      '/api/v1/contact/verify/request',
+      body: {'contact': contact, 'password': password},
+    );
+  }
+
+  Future<void> verifyRecoveryContact(String code) async {
+    await _requestAuthenticated(
+      'POST',
+      '/api/v1/contact/verify',
+      body: {'code': code},
+    );
+  }
 
   Future<void> _authenticate(
     String address,
@@ -339,7 +434,14 @@ class SessionController extends ChangeNotifier {
     final socket = _network.openSocket(account);
     _socket = socket;
     socket.onConnect((_) => _updateLink(socket, LanLink.connected));
-    socket.onDisconnect((_) => _updateLink(socket, LanLink.disconnected));
+    socket.onDisconnect((reason) {
+      if (_socket != socket) return;
+      if (reason == 'io server disconnect') {
+        unawaited(_expire());
+      } else {
+        _updateLink(socket, LanLink.disconnected);
+      }
+    });
     socket.on('chat:changed', (event) {
       if (_socket != socket || event is! Map) return;
       final peerId = event['peerId'];
@@ -415,9 +517,10 @@ class SessionController extends ChangeNotifier {
 }
 
 class SessionApiException implements Exception {
-  const SessionApiException(this.message, {this.status});
+  const SessionApiException(this.message, {this.status, this.code});
   final String message;
   final int? status;
+  final String? code;
 }
 
 class _SessionNetwork {
@@ -470,11 +573,11 @@ class _SessionNetwork {
         .timeout(_timeout);
     if (response.statusCode == HttpStatus.noContent) return {};
     final data = jsonDecode(text) as Map<String, dynamic>;
-    if (response.statusCode != HttpStatus.ok &&
-        response.statusCode != HttpStatus.created) {
+    if (response.statusCode < 200 || response.statusCode >= 300) {
       throw SessionApiException(
         data['message'] as String? ?? 'Server gagal memproses permintaan.',
         status: response.statusCode,
+        code: data['code'] as String?,
       );
     }
     return data;

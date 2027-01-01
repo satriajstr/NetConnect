@@ -19,4 +19,20 @@ void main() {
           throw StateError('HTTP client created at startup'),
     );
   });
+
+  testWidgets(
+    'member registration requires an invitation and exposes password recovery',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await tester.pumpWidget(const NetConnectApp());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Buat akun'), findsNothing);
+      expect(find.text('Lupa kata sandi?'), findsOneWidget);
+      await tester.tap(find.text('Gabung dengan kode'));
+      await tester.pumpAndSettle();
+      expect(find.text('Gabung dengan undangan'), findsOneWidget);
+      expect(find.text('Kode undangan'), findsOneWidget);
+    },
+  );
 }
